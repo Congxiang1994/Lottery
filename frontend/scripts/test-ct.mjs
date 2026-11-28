@@ -7,7 +7,7 @@
  *
  * ⚠️ 注入式验证：INJECT_FAIL=1 时故意注入必失败断言，证明断言有效。
  */
-import { shortDate } from "../src/ct/logic.ts";
+import { scannableUrl, shortDate } from "../src/ct/logic.ts";
 import {
   DOUBLE_TAP_SCALE,
   IDENTITY,
@@ -43,6 +43,20 @@ eq("shortDate·完整时间", shortDate("2023-05-27 10:15:26"), "2023-05-27");
 eq("shortDate·只有日期", shortDate("2026-11-10"), "2026-11-10");
 eq("shortDate·空串", shortDate(""), "—");
 eq("shortDate·非标准格式原样", shortDate("去年体检"), "去年体检");
+
+/* ========================= 1.5 scannableUrl（影像链接能否出码） ========================= */
+eq("qr·https 正常", scannableUrl("https://app.ftimage.cn/dimage/index.html?key=D04C2C19FE514F8"),
+   "https://app.ftimage.cn/dimage/index.html?key=D04C2C19FE514F8");
+eq("qr·http 正常", scannableUrl("http://a.cn/x"), "http://a.cn/x");
+eq("qr·剥首尾空白", scannableUrl("  https://a.cn  "), "https://a.cn/");
+eq("qr·占位文字「暂无」", scannableUrl("暂无"), null);
+eq("qr·空串", scannableUrl(""), null);
+eq("qr·只有空格", scannableUrl("   "), null);
+eq("qr·无协议域名不猜", scannableUrl("a.cn/x"), null);
+eq("qr·非 http 协议拒绝", scannableUrl("javascript:alert(1)"), null);
+eq("qr·file 协议拒绝", scannableUrl("file:///etc/passwd"), null);
+eq("qr·不规范残缺链接", scannableUrl("https://"), null);
+eq("qr·undefined 输入", scannableUrl(undefined), null);
 
 /* ========================= 2. 缩放逻辑 ========================= */
 eq("distance·勾股", distance({ x: 0, y: 0 }, { x: 3, y: 4 }), 5);
@@ -86,6 +100,15 @@ eq("transform·放大", transformOf({ scale: 2, panX: 10, panY: -5 }),
 /* ========================= 3. 注入式验证 ========================= */
 if (process.env.INJECT_FAIL === "1") {
   eq("【注入】故意失败", clampScale(2.5), 99);
+}
+
+/* 注入：证明「只认 http(s)」这条断言真的有效 ——
+   一个只 catch 异常的朴素实现会放过 file:///etc/passwd，必须被检出。
+   （实测 `new URL("暂无")` 本身就会抛，所以不能用它当反例。） */
+{
+  const naive = (x) => { try { return new URL(x).toString(); } catch { return null; } };
+  eq("注入·朴素实现放过 file: 协议", naive("file:///etc/passwd") !== null, true);
+  eq("注入·本实现拦下 file: 协议", scannableUrl("file:///etc/passwd") === null, true);
 }
 
 console.log(

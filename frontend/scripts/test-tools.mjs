@@ -11,7 +11,7 @@
  */
 import { unescapeMarkdown } from "../src/tools/mdUnescape.ts";
 import { escapeJsonString, unescapeJsonString } from "../src/tools/jsonEscape.ts";
-import { normalizeQrInput, qrFileName } from "../src/tools/qrUrl.ts";
+import { normalizeQrInput, qrFileName } from "../src/common/qrUrl.ts";
 import {
   inlineDiff,
   buildPush,

@@ -23,7 +23,8 @@ import { useModalHistory } from "../common/useModalHistory";
 import { copyText } from "../common/http";
 import { ctApi, type CtExam } from "./api";
 import { Lightbox, type LightboxImage } from "./Lightbox";
-import { shortDate } from "./logic";
+import { LinkQrModal, LinkQrThumb } from "./LinkQrModal";
+import { scannableUrl, shortDate } from "./logic";
 
 /**
  * CT 检查记录分享页 /ct（只读）
@@ -131,6 +132,27 @@ function CTPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
     setPreview(null);
     lightHistory.pop();
   }, [lightHistory]);
+
+  /* ---------------- 影像链接二维码（同一个弹窗历史栈规则：返回键只关弹窗） ---------------- */
+
+  /** 正在用二维码展示的影像链接；null = 关闭 */
+  const [qrExam, setQrExam] = useState<CtExam | null>(null);
+
+  const closeQr = useCallback(() => setQrExam(null), []);
+  const qrHistory = useModalHistory("ctLinkQr", closeQr);
+
+  const closeQrWithHistory = useCallback(() => {
+    setQrExam(null);
+    qrHistory.pop();
+  }, [qrHistory]);
+
+  const openQr = useCallback(
+    (exam: CtExam) => {
+      setQrExam(exam);
+      qrHistory.push();
+    },
+    [qrHistory],
+  );
 
   /** 点某次检查里的第 k 张照片 → 开全屏单张预览（无文字，纯图） */
   const openPhoto = useCallback(
@@ -356,6 +378,7 @@ function CTPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
                   index={k}
                   total={exams.length}
                   onPhotoClick={(pi) => openPhoto(k, pi)}
+                  onShowQr={openQr}
                   setRef={(el) => { cardRefs.current[k] = el; }}
                 />
               ))}
@@ -373,6 +396,17 @@ function CTPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
       <ExitPresence open={preview !== null}>
         {preview !== null && <Lightbox image={preview} onClose={closeImage} />}
       </ExitPresence>
+
+      <ExitPresence open={qrExam !== null}>
+        {qrExam !== null && scannableUrl(qrExam.link_url) && (
+          <LinkQrModal
+            url={scannableUrl(qrExam.link_url) as string}
+            label={qrExam.link_label || qrExam.project || "影像链接"}
+            hint={qrExam.link_text}
+            onClose={closeQrWithHistory}
+          />
+        )}
+      </ExitPresence>
     </div>
   );
 }
@@ -383,15 +417,19 @@ function ExamCard({
   index,
   total,
   onPhotoClick,
+  onShowQr,
   setRef,
 }: {
   exam: CtExam;
   index: number;
   total: number;
   onPhotoClick: (photoIndex: number) => void;
+  onShowQr: (exam: CtExam) => void;
   setRef: (el: HTMLDivElement | null) => void;
 }) {
   const hasLink = !!(exam.link_url || exam.link_text);
+  /** 能生成二维码的前提：链接是带协议的 http(s) 绝对地址（「暂无」这类占位值不算） */
+  const scannable = scannableUrl(exam.link_url);
   /** 复制状态：'' 空闲 / 'ok' 已复制 / 'fail' 复制失败（提示手动长按） */
   const [copyState, setCopyState] = useState<"" | "ok" | "fail">("");
   /** 复制影像链接：微信等内置浏览器没有「复制」菜单时，这是换浏览器打开的通道 */
@@ -431,46 +469,52 @@ function ExamCard({
 
         <FieldRow icon={Link2} label="影像链接">
           {hasLink ? (
-            <div className="min-w-0">
-              {exam.link_url && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={exam.link_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex min-w-0 max-w-full flex-1 items-center gap-1 text-sm font-medium text-brand-blue underline decoration-brand-blue/40 underline-offset-2 hover:decoration-brand-blue"
-                  >
-                    <span className="truncate">{exam.link_label || "打开影像"}</span>
-                    <ExternalLink size={13} className="shrink-0" />
-                  </a>
-                  {/* 复制链接：微信内置浏览器里换系统浏览器打开的通道 */}
-                  <button
-                    type="button"
-                    onClick={copyLink}
-                    title="复制链接，可粘贴到系统浏览器打开"
-                    className={`press inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
-                      copyState === "ok"
-                        ? "border-emerald-300 text-emerald-700"
-                        : copyState === "fail"
-                          ? "border-amber-300 text-amber-700"
-                          : "border-paper-200 text-paper-600 hover:border-brand-gold/50 hover:text-paper-900"
-                    }`}
-                  >
-                    {copyState === "ok" ? (
-                      <Check size={12} />
-                    ) : copyState === "fail" ? (
-                      <Info size={12} />
-                    ) : (
-                      <Copy size={12} />
-                    )}
-                    {copyState === "ok" ? "已复制" : copyState === "fail" ? "请长按链接复制" : "复制"}
-                  </button>
-                </div>
-              )}
-              {exam.link_text && (
-                <div className="mt-1 break-all text-xs leading-relaxed text-paper-600">
-                  {exam.link_text}
-                </div>
+            /* 左：链接 + 复制；右：二维码缩略图（一直在，抬手就能扫） */
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:gap-3">
+              <div className="w-full min-w-0 sm:flex-1">
+                {exam.link_url && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={exam.link_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-w-0 max-w-full flex-1 items-center gap-1 text-sm font-medium text-brand-blue underline decoration-brand-blue/40 underline-offset-2 hover:decoration-brand-blue"
+                    >
+                      <span className="truncate">{exam.link_label || "打开影像"}</span>
+                      <ExternalLink size={13} className="shrink-0" />
+                    </a>
+                    {/* 复制链接：微信内置浏览器里换系统浏览器打开的通道 */}
+                    <button
+                      type="button"
+                      onClick={copyLink}
+                      title="复制链接，可粘贴到系统浏览器打开"
+                      className={`press inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
+                        copyState === "ok"
+                          ? "border-emerald-300 text-emerald-700"
+                          : copyState === "fail"
+                            ? "border-amber-300 text-amber-700"
+                            : "border-paper-200 text-paper-600 hover:border-brand-gold/50 hover:text-paper-900"
+                      }`}
+                    >
+                      {copyState === "ok" ? (
+                        <Check size={12} />
+                      ) : copyState === "fail" ? (
+                        <Info size={12} />
+                      ) : (
+                        <Copy size={12} />
+                      )}
+                      {copyState === "ok" ? "已复制" : copyState === "fail" ? "请长按链接复制" : "复制"}
+                    </button>
+                  </div>
+                )}
+                {exam.link_text && (
+                  <div className="mt-1 break-all text-xs leading-relaxed text-paper-600">
+                    {exam.link_text}
+                  </div>
+                )}
+              </div>
+              {scannable && (
+                <LinkQrThumb url={scannable} onExpand={() => onShowQr(exam)} className="self-start" />
               )}
             </div>
           ) : (

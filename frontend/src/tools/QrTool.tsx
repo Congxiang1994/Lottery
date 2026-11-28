@@ -14,13 +14,11 @@
  * - 归一化（补 https / 剥引号 / 拒空格）全在 `qrUrl.ts`，那里有脚本自测。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import QRCode from "qrcode";
 import { Download, Link2, QrCode as QrIcon, Trash2 } from "lucide-react";
 import CopyBtn from "./CopyBtn";
-import { normalizeQrInput, qrFileName } from "./qrUrl";
+import { normalizeQrInput, qrFileName } from "../common/qrUrl";
+import { qrDataUrl, type QrLevel as Level } from "../common/qrImage";
 import { BTN_SECONDARY, INPUT } from "../common/ui";
-
-type Level = "L" | "M" | "Q" | "H";
 
 const SIZES: { label: string; px: number }[] = [
   { label: "小 256", px: 256 },
@@ -66,12 +64,7 @@ export default function QrTool() {
     }
     const value = norm.value;
     timer.current = window.setTimeout(() => {
-      QRCode.toDataURL(value, {
-        width: px,
-        margin: 2,
-        errorCorrectionLevel: level,
-        color: { dark: "#000000", light: "#ffffff" },
-      })
+      qrDataUrl(value, { size: px, level })
         .then((url) => {
           setPng(url);
           setGenErr("");
