@@ -11,6 +11,7 @@
  */
 import { unescapeMarkdown } from "../src/tools/mdUnescape.ts";
 import { escapeJsonString, unescapeJsonString } from "../src/tools/jsonEscape.ts";
+import { normalizeQrInput, qrFileName } from "../src/tools/qrUrl.ts";
 import {
   inlineDiff,
   buildPush,
@@ -306,6 +307,45 @@ eq("count·三行", countLines("a\nb\nc"), 3);
   eq("norm·仅忽略大小写保留空白", ci, "  foo  ");
 }
 
+/* ------------------------------ URL → 二维码输入归一化 ------------------------------ */
+
+// 干净链接原样保留
+eq("qr·https 原样", normalizeQrInput("https://example.com/a?b=1").value, "https://example.com/a?b=1");
+eq("qr·https 类别", normalizeQrInput("https://example.com").kind, "url");
+// 无协议自动补
+eq("qr·补 https", normalizeQrInput("doudoutech.cloud/lottery").value, "https://doudoutech.cloud/lottery");
+eq("qr·补 https 标记", normalizeQrInput("doudoutech.cloud").autoPrefix, true);
+eq("qr·带端口补 https", normalizeQrInput("localhost:5173/tools").value, "https://localhost:5173/tools");
+eq("qr·IP 补 https", normalizeQrInput("124.222.39.15:8081").value, "https://124.222.39.15:8081");
+// 协议相对
+eq("qr·协议相对", normalizeQrInput("//example.com/x").value, "https://example.com/x");
+// 首尾空白 / 引号 / 尖括号 / 零宽
+eq("qr·剥首尾空白", normalizeQrInput("  https://a.cn  ").value, "https://a.cn");
+eq("qr·剥英文引号", normalizeQrInput('"https://a.cn"').value, "https://a.cn");
+eq("qr·剥中文引号", normalizeQrInput("“https://a.cn”").value, "https://a.cn");
+eq("qr·剥尖括号", normalizeQrInput("<https://a.cn>").value, "https://a.cn");
+eq("qr·剥零宽", normalizeQrInput("https://a.cn\u200b").value, "https://a.cn");
+eq("qr·正文引号不剥", normalizeQrInput('"a" 与 "b"').value, '"a" 与 "b"');
+// 中间有空白 → 拒绝生成
+eq("qr·含空格报错", normalizeQrInput("https://a.cn /b").error !== "", true);
+eq("qr·含换行报错", normalizeQrInput("https://a.cn\nhttps://b.cn").error !== "", true);
+// 非 http 协议
+eq("qr·tel 类别", normalizeQrInput("tel:13800138000").kind, "custom");
+eq("qr·mailto 类别", normalizeQrInput("mailto:a@b.cn").kind, "custom");
+// 纯文本
+eq("qr·纯文本不补协议", normalizeQrInput("你好").value, "你好");
+eq("qr·纯文本类别", normalizeQrInput("你好").kind, "text");
+eq("qr·中文不误判域名", normalizeQrInput("中文.中国").kind, "text");
+// 空
+eq("qr·空输入", normalizeQrInput("   ").kind, "empty");
+eq("qr·空输入值", normalizeQrInput("").value, "");
+eq("qr·空输入无错", normalizeQrInput("").error, "");
+// 错误链接
+eq("qr·坏 http 报错", normalizeQrInput("https://").error !== "", true);
+// 文件名
+eq("qr·文件名用域名", qrFileName("https://www.example.com/a/b"), "qrcode-example.com");
+eq("qr·文件名兜底前缀", qrFileName("你好").startsWith("qrcode-"), true);
+
 /* --------------------- 注入式验证：证明上面的断言真的有效 --------------------- */
 // 故意构造错误实现，断言它们必须被检测出来 —— 否则「全绿」可能只是断言写空了。
 {
@@ -325,6 +365,10 @@ eq("count·三行", countLines("a\nb\nc"), 3);
     cur = p.to;
   }
   eq("注入·偏移错位应被检出", ok, false);
+
+  // 注入：故意造一个「不补协议」的坏实现，断言必须对不上
+  const badNormalize = (x) => x.trim();
+  eq("注入·坏归一化应当失败", badNormalize("doudoutech.cloud") === normalizeQrInput("doudoutech.cloud").value, false);
 
   // 注入：normalize 改变长度必须被检出
   eq(
