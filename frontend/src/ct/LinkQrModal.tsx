@@ -117,10 +117,16 @@ export function LinkQrModal({ url, label, hint, onClose }: LinkQrModalProps) {
 export function LinkQrThumb({
   url,
   onExpand,
+  size = 112,
+  flat = false,
   className = "",
 }: {
   url: string;
   onExpand: () => void;
+  /** 码面边长（px）。卡片内嵌用 112 已够扫，列表里更小的场景可传 88。 */
+  size?: number;
+  /** 平铺模式：去掉自己的边框/内边距，交给外层卡片统一描边（避免双层框） */
+  flat?: boolean;
   className?: string;
 }) {
   const [img, setImg] = useState("");
@@ -144,23 +150,33 @@ export function LinkQrThumb({
     return <span className="text-[11px] text-amber-700">{err}</span>;
   }
 
+  const skin = flat
+    ? "rounded-lg bg-white"
+    : "rounded-xl border border-paper-200 bg-white p-1.5";
   return (
     <button
       type="button"
       onClick={onExpand}
       title="点击放大二维码"
-      className={`press group relative shrink-0 overflow-hidden rounded-xl border border-paper-200 bg-white p-1.5 ${className}`}
+      style={{ width: size + (flat ? 0 : 12) }}
+      className={`press group relative shrink-0 overflow-hidden ${skin} ${className}`}
     >
       {img ? (
         <img
           src={img}
-          width={112}
-          height={112}
+          width={size}
+          height={size}
           alt="影像链接二维码"
-          className="block h-28 w-28 [image-rendering:pixelated]"
+          style={{ width: size, height: size }}
+          className="block [image-rendering:pixelated]"
         />
       ) : (
-        <span className="grid h-28 w-28 place-items-center text-[11px] text-paper-400">生成中…</span>
+        <span
+          style={{ width: size, height: size }}
+          className="grid place-items-center px-1 text-center text-[11px] leading-tight text-paper-400"
+        >
+          生成中…
+        </span>
       )}
       <span className="absolute right-1.5 bottom-1.5 grid h-6 w-6 place-items-center rounded-lg bg-paper-900/70 text-white opacity-0 transition group-hover:opacity-100">
         <Maximize2 size={12} />

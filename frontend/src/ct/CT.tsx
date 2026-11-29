@@ -492,16 +492,19 @@ function ExamCard({
 
         <FieldRow icon={Link2} label="影像链接">
           {hasLink ? (
-            /* 左：链接 + 复制；右：二维码缩略图（一直在，抬手就能扫） */
-            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:gap-3">
-              <div className="w-full min-w-0 sm:flex-1">
-                {exam.link_url && (
-                  <div className="flex flex-wrap items-center gap-2">
+            /* 一块面板里两列对齐：左列（链接 + 复制按钮 + 备注）/ 右列（二维码 + 扫码文案）。
+               之前链接、复制按钮、二维码各自浮动，三者基线全不同；现在整块包进同一个
+               描边面板，左列 items-center 垂直居中，右列用竖分隔线钉在固定位置。 */
+            <div className="flex flex-col gap-2 rounded-xl border border-paper-200 bg-white/60 px-2 py-2 sm:flex-row sm:items-center sm:gap-3 sm:py-2.5 sm:pl-3.5 sm:pr-2">
+              <div className="flex min-w-0 flex-1 flex-col justify-center gap-1">
+                {exam.link_url ? (
+                  <div className="flex min-w-0 items-center gap-2">
                     <a
                       href={exam.link_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex min-w-0 max-w-full flex-1 items-center gap-1 text-sm font-medium text-brand-blue underline decoration-brand-blue/40 underline-offset-2 hover:decoration-brand-blue"
+                      title={exam.link_url}
+                      className="inline-flex min-w-0 items-center gap-1 text-sm font-medium leading-snug text-brand-blue underline decoration-brand-blue/40 underline-offset-2 hover:decoration-brand-blue"
                     >
                       <span className="truncate">{exam.link_label || "打开影像"}</span>
                       <ExternalLink size={13} className="shrink-0" />
@@ -511,7 +514,9 @@ function ExamCard({
                       type="button"
                       onClick={copyLink}
                       title="复制链接，可粘贴到系统浏览器打开"
-                      className={`press inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
+                      /* 定宽：文案在「复制 / 已复制 / 长按复制」之间切换时按钮宽度不能跳，
+                         否则链接会左右抖（实测 min-w 挡不住「已复制」比「复制」宽）。 */
+                      className={`press inline-flex h-6 w-[4.75rem] shrink-0 items-center justify-center gap-1 rounded-md border px-1.5 text-[11px] transition ${
                         copyState === "ok"
                           ? "border-emerald-300 text-emerald-700"
                           : copyState === "fail"
@@ -526,18 +531,33 @@ function ExamCard({
                       ) : (
                         <Copy size={12} />
                       )}
-                      {copyState === "ok" ? "已复制" : copyState === "fail" ? "请长按链接复制" : "复制"}
+                      {copyState === "ok" ? "已复制" : copyState === "fail" ? "长按复制" : "复制"}
                     </button>
                   </div>
+                ) : (
+                  <span className="text-sm text-paper-600">{exam.link_label || "—"}</span>
                 )}
                 {exam.link_text && (
-                  <div className="mt-1 break-all text-xs leading-relaxed text-paper-600">
+                  <div className="break-all text-xs leading-relaxed text-paper-600">
                     {exam.link_text}
                   </div>
                 )}
               </div>
+
               {scannable && (
-                <LinkQrThumb url={scannable} onExpand={() => onShowQr(exam)} className="self-start" />
+                /* 手机：链接块上面一行，二维码 + 文案单独一行横排（不再和链接抢宽度）；
+                   ≥sm：回到右侧竖排一列（码在上、文案在下），用竖分隔线定住位置。 */
+                <div className="flex shrink-0 items-center gap-2.5 border-t border-paper-100 pt-2 sm:self-stretch sm:flex-col sm:justify-center sm:gap-1 sm:border-t-0 sm:border-l sm:pl-3 sm:pt-0">
+                  <LinkQrThumb
+                    url={scannable}
+                    size={84}
+                    flat
+                    onExpand={() => onShowQr(exam)}
+                  />
+                  <span className="text-[11px] font-medium leading-snug text-paper-500">
+                    扫码在手机上打开
+                  </span>
+                </div>
               )}
             </div>
           ) : (
