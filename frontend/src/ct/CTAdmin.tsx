@@ -7,6 +7,7 @@ import {
   FileText,
   ImagePlus,
   Link2,
+  Maximize2,
   Pencil,
   Plus,
   ScanLine,
@@ -22,7 +23,9 @@ import { PageHeader, PrivateBadge } from "../common/PageHeader";
 import { Empty, ErrorBlock, errText, Loading } from "../common/State";
 import { INPUT, BTN_PRIMARY, BTN_SECONDARY, INPUT_SM } from "../common/ui";
 import { isUnauthorized } from "../common/http";
-import { ctAdminApi, type CtExam } from "./api";
+import { useModalHistory } from "../common/useModalHistory";
+import { ctAdminApi, type CtExam, type CtPhoto } from "./api";
+import { Lightbox, type LightboxImage } from "./Lightbox";
 import { groupByYear, isTimeOrdered, sortByTime } from "./logic";
 
 /**
@@ -32,6 +35,8 @@ import { groupByYear, isTimeOrdered, sortByTime } from "./logic";
  * 只能看，改不了记录。管理页负责：
  * - 检查记录增删改查、上移/下移排序、按时间一键重排
  * - 每次检查的照片上传（**支持多选批量**，上传完只更新那一张卡片，不整页重载）/ 删除
+ * - 照片点击预览（2026-11-29 加）：复用 /ct 的 ``Lightbox``，双指缩放 / 双击放大 /
+ *   点空白关闭 / 返回键只关预览；管理页要看清原图才能判断「这张是不是传错了」。
  *
  * 数据落 ``ct_exam`` / ``ct_photo`` 表，照片文件在服务器
  * ``/data/lottery/ct_photos/``，重部署不丢。
@@ -102,6 +107,27 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [q, setQ] = useState("");
   const [year, setYear] = useState("all");
   const rowRefs = useRef<Record<number, HTMLDivElement | null>>({});
+
+  /* ---------------- 照片预览（与 /ct 检查结果同一套灯箱） ---------------- */
+
+  /** 正在预览的照片；null = 关闭。管理页也要能看清原图才好判断「这张是不是传错了」。 */
+  const [preview, setPreview] = useState<LightboxImage | null>(null);
+
+  const closeLightbox = useCallback(() => setPreview(null), []);
+  const lightHistory = useModalHistory("ctAdminLightbox", closeLightbox);
+
+  const closeImage = useCallback(() => {
+    setPreview(null);
+    lightHistory.pop();
+  }, [lightHistory]);
+
+  const openPhoto = useCallback(
+    (photo: CtPhoto) => {
+      setPreview({ url: photo.url });
+      lightHistory.push();
+    },
+    [lightHistory],
+  );
 
   /** 静默刷新（不置 loading，不清空当前列表 → 页面不闪、滚动位置不变） */
   const load = useCallback(
@@ -588,24 +614,42 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
 
                         {e.photos.length > 0 && (
                           <div className="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-6">
-                            {e.photos.map((ph) => (
+                            {e.photos.map((ph, pi) => (
                               <div
                                 key={ph.id}
                                 className="group relative overflow-hidden rounded-lg border border-paper-200 bg-white"
                               >
-                                <img
-                                  src={ph.url}
-                                  alt={ph.caption || "报告照片"}
-                                  loading="lazy"
-                                  className="block aspect-[3/4] w-full object-cover"
-                                />
+                                {/* 点图看大图，和 /ct 检查结果的手感一致（同一个 Lightbox） */}
+                                <button
+                                  type="button"
+                                  onClick={() => openPhoto(ph)}
+                                  title={ph.caption || "点击放大"}
+                                  aria-label={`查看第 ${pi + 1} 张报告照片`}
+                                  className="press block w-full"
+                                >
+                                  <img
+                                    src={ph.url}
+                                    alt={ph.caption || "报告照片"}
+                                    loading="lazy"
+                                    className="block aspect-[3/4] w-full object-cover transition group-hover:opacity-90"
+                                  />
+                                  <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/0 text-white opacity-0 transition group-hover:bg-black/25 group-hover:opacity-100">
+                                    <Maximize2 size={16} />
+                                  </span>
+                                </button>
+                                {/* ⚠️ 删除按钮必须是预览按钮的**兄弟**，不能嵌在里面
+                                   （button 套 button 是非法 HTML，会触发浏览器纠正 DOM）。
+                                   z-10 + stopPropagation 保证点它不会顺带打开预览。 */}
                                 <button
                                   type="button"
                                   title="删除照片"
-                                  aria-label="删除照片"
+                                  aria-label={`删除第 ${pi + 1} 张照片`}
                                   disabled={busy}
-                                  onClick={() => void doDeletePhoto(e.id, ph.id)}
-                                  className="press absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-full bg-black/55 text-white transition focus:opacity-100 disabled:opacity-30 sm:opacity-0 sm:group-hover:opacity-100"
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    void doDeletePhoto(e.id, ph.id);
+                                  }}
+                                  className="press absolute right-1 top-1 z-10 grid h-5 w-5 place-items-center rounded-full bg-black/55 text-white transition focus:opacity-100 disabled:opacity-30 sm:opacity-0 sm:group-hover:opacity-100"
                                 >
                                   <Trash2 size={11} />
                                 </button>
@@ -716,6 +760,10 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
             busy={busy}
           />
         )}
+      </ExitPresence>
+
+      <ExitPresence open={preview !== null}>
+        {preview !== null && <Lightbox image={preview} onClose={closeImage} />}
       </ExitPresence>
 
       <ExitPresence open={confirmSort}>
