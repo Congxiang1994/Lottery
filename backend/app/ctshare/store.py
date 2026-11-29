@@ -226,6 +226,20 @@ def update_exam(exam_id: int, data: dict) -> dict | None:
     return get_exam(exam_id)
 
 
+def _renumber(con) -> None:
+    """把 sort_order 压回 1..N 连续整数（删记录后调用）。
+
+    为什么不压：前端「第 N 次」直接按下标显示，但**列表顺序**只看 sort_order 大小；
+    留空洞不会排错，却会让「MAX(sort_order)+1」越滚越大，也让运维肉眼核对时困惑。
+    """
+    ids = [r[0] for r in con.execute(
+        "SELECT id FROM ct_exam ORDER BY sort_order ASC, id ASC").fetchall()]
+    now = _now()
+    for i, exam_id in enumerate(ids):
+        con.execute("UPDATE ct_exam SET sort_order=?, updated_at=? WHERE id=?",
+                    (i + 1, now, exam_id))
+
+
 def delete_exam(exam_id: int) -> bool:
     """删检查记录 + 它名下的照片（先取文件名，事务后删文件）。"""
     init()
@@ -234,6 +248,8 @@ def delete_exam(exam_id: int) -> bool:
             "SELECT filename FROM ct_photo WHERE exam_id=?", (exam_id,)).fetchall()]
         cur = con.execute("DELETE FROM ct_exam WHERE id=?", (exam_id,))
         removed = cur.rowcount > 0
+        if removed:
+            _renumber(con)
     if removed:
         for name in names:
             _unlink_photo(name)

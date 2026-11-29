@@ -285,6 +285,13 @@ def case_ct_insert_by_time() -> None:
     orders = [e["sort_order"] for e in ct_store.list_exams()]
     assert orders == list(range(1, len(orders) + 1)), f"sort_order 不连续: {orders}"
 
+    # 删掉中间一条后，剩下的也必须压回 1..N —— 否则线上库会留空洞，
+    # 且「MAX+1」越滚越大（2026-11-29 在真实库上验证时踩到）
+    middle = [e for e in ct_store.list_exams()][2]
+    ct_store.delete_exam(middle["id"])
+    orders = [e["sort_order"] for e in ct_store.list_exams()]
+    assert orders == list(range(1, len(orders) + 1)), f"删后 sort_order 有空洞: {orders}"
+
     for e in ct_store.list_exams():
         ct_store.delete_exam(e["id"])
 
