@@ -554,8 +554,8 @@ function ExamCard({
                     flat
                     onExpand={() => onShowQr(exam)}
                   />
-                  <span className="text-[11px] font-medium leading-snug text-paper-500">
-                    扫码在手机上打开
+                  <span className="whitespace-nowrap text-[11px] font-medium leading-snug text-paper-500">
+                    扫码打开
                   </span>
                 </div>
               )}
