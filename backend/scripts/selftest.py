@@ -247,6 +247,48 @@ def case_ct_share_roundtrip() -> None:
         assert c.get("/api/ct/admin/session").json()["valid"] is False
 
 
+def case_ct_insert_by_time() -> None:
+    """新增检查按 exam_time 插到对应位置（不是一律追加到末尾），手动调序仍有效。"""
+    from app.ctshare import store as ct_store
+
+    ct_store.init()
+    # 清空本用例自己的数据（selftest 用全新临时库，这里只防同进程用例互相干扰）
+    for e in ct_store.list_exams():
+        ct_store.delete_exam(e["id"])
+
+    made = {p: ct_store.create_exam({"exam_time": t, "project": p})["id"] for t, p in (
+        ("2023-05-27 10:15:26", "中年"),
+        ("2026-11-10 18:56:38", "最新"),
+        ("2020-06-24 15:46:54", "最早"),
+    )}
+    order = [e["project"] for e in ct_store.list_exams()]
+    assert order == ["最早", "中年", "最新"], f"首次插入顺序错: {order}"
+
+    # 补录一份 2024 的：必须插到「中年」和「最新」之间
+    ct_store.create_exam({"exam_time": "2024-03-21 08:23:18", "project": "补录"})
+    order = [e["project"] for e in ct_store.list_exams()]
+    assert order == ["最早", "中年", "补录", "最新"], f"补录未按时间插位: {order}"
+
+    # 空时间：排末尾；同日不同时刻：时刻晚的排后面
+    ct_store.create_exam({"exam_time": "", "project": "无时间"})
+    ct_store.create_exam({"exam_time": "2024-03-21", "project": "同日早些"})
+    order = [e["project"] for e in ct_store.list_exams()]
+    assert order == ["最早", "中年", "同日早些", "补录", "最新", "无时间"], f"边界排序错: {order}"
+
+    # 手动上移/下移（reorder）仍能覆盖时间顺序
+    ids = [e["id"] for e in ct_store.list_exams()]
+    ct_store.reorder_exams([ids[-1]] + ids[:-1])  # 无时间那条挪到最前
+    order = [e["project"] for e in ct_store.list_exams()]
+    assert order[0] == "无时间", f"手动调序失效: {order}"
+
+    # sort_order 必须是 1..N 连续整数（前端「第 N 次」直接按下标显示）
+    orders = [e["sort_order"] for e in ct_store.list_exams()]
+    assert orders == list(range(1, len(orders) + 1)), f"sort_order 不连续: {orders}"
+
+    for e in ct_store.list_exams():
+        ct_store.delete_exam(e["id"])
+
+
 def case_ct_password_isolated() -> None:
     """CT 分享口令必须与全站操作密码**互相独立**（改一个不影响另一个）。"""
     from app.common import password as password_store
@@ -345,6 +387,7 @@ CASES = [
     ("访问统计口径", case_stats_visit),
     ("密码失败锁定", case_password_lockout),
     ("CT 分享只读 / 管理 CRUD / 通道隔离", case_ct_share_roundtrip),
+    ("CT 新增按时间插位", case_ct_insert_by_time),
     ("CT 分享口令与全站口令隔离", case_ct_password_isolated),
     ("CT 照片上传与路径防护", case_ct_photo_upload),
     ("库路径单一真源", case_paths_single_source),

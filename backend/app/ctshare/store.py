@@ -4,7 +4,9 @@
 ------
 ``ct_exam``（一条 = 一次检查）
     - ``exam_time`` / ``project`` / ``link_label`` / ``link_url`` / ``note``
-    - ``sort_order`` 决定展示顺序（按检查时间排，同时间用 id 兜底）
+    - ``sort_order`` 决定展示顺序。**新增时按 ``exam_time`` 插入到对应位置**
+      （2026-11-29 改：原先一律追加到末尾，后补一份旧报告就得手动挪十几下），
+      之后仍可手动上移/下移（``reorder_exams`` 覆盖写 sort_order）。
     - ``created_at`` / ``updated_at``
 
 ``ct_photo``（一条 = 一张报告照片，属于某次检查）
@@ -26,6 +28,7 @@ import hashlib
 import secrets
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 from app.common.db import get_conn, init_schema
@@ -83,6 +86,66 @@ def _now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
+#: 时间串解析格式（按长度从长到短试，命中第一个即用）。
+#: 前端表单接受 ``2026-11-10`` / ``2026-11-10 18:56`` / ``2026-11-10 18:56:38``，
+#: 历史数据里还有 ``2026/11/10`` 这类填法 —— 全部要能比较出先后。
+_TIME_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d",
+                 "%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M", "%Y/%m/%d")
+
+
+def _time_key(exam_time: str) -> float | None:
+    """把 ``exam_time`` 解析成可比较的秒级时间戳；解析不了返回 ``None``。
+
+    ⚠️ 不能直接拿字符串排序：``2026-11-10`` 与 ``2026-11-10 18:56:38`` 短的那个
+    在某些位置会排到长串前面，但更糟的是「日期缺位/中文填法」会让整列顺序失真。
+    """
+    s = (exam_time or "").strip()
+    if not s:
+        return None
+    # 容忍 ``T`` 分隔与多余空白
+    s = s.replace("T", " ")
+    for fmt in _TIME_FORMATS:
+        try:
+            return datetime.strptime(s, fmt).timestamp()
+        except ValueError:
+            continue
+    return None
+
+
+def _insert_position(con, exam_time: str) -> int:
+    """算出新记录该落在第几位（1 起），并把后面的记录整体后移一位。
+
+    规则
+    ----
+    - 时间解析失败的记录排在**末尾**（无法判断先后，不猜）。
+    - 按时间升序比较；时间相同的，兼容既有习惯「后加的排后面」。
+    - 空库直接返回 1，不走挪位 SQL。
+
+    ⚠️ 必须在同一个连接/事务里算位置 + 挪位，否则两个 worker 同时新增会撞位。
+    """
+    new_key = _time_key(exam_time)
+    if new_key is None:
+        mx = con.execute("SELECT COALESCE(MAX(sort_order), 0) FROM ct_exam").fetchone()[0]
+        return int(mx or 0) + 1
+
+    rows = con.execute(
+        "SELECT sort_order, exam_time FROM ct_exam ORDER BY sort_order ASC, id ASC"
+    ).fetchall()
+    pos = 1
+    for order, t in rows:
+        key = _time_key(t)
+        # 现有记录解析不了 → 视作「无时间」，排在任意有时间的记录之后
+        if key is None or key > new_key:
+            pos = int(order)
+            break
+        pos = int(order) + 1
+    if pos > (max([int(r[0]) for r in rows]) if rows else 0):
+        # 落在末尾：不用挪位，直接给最大 +1
+        return (max([int(r[0]) for r in rows]) if rows else 0) + 1
+    con.execute("UPDATE ct_exam SET sort_order = sort_order + 1 WHERE sort_order >= ?", (pos,))
+    return pos
+
+
 # ------------------------------------------------------------ 检查记录
 
 
@@ -137,12 +200,13 @@ def create_exam(data: dict) -> dict:
     init()
     now = _now()
     with get_conn(config.DB_PATH) as con:
-        # 新记录排在最后（sort_order = 当前最大值 + 1）
-        mx = con.execute("SELECT COALESCE(MAX(sort_order), 0) FROM ct_exam").fetchone()[0]
+        # 新记录按 exam_time 插入到对应位置（2026-11-29：原先一律排最后，
+        # 补录一份旧报告就得手动上移十几次）。同时把后面的记录整体后移。
+        pos = _insert_position(con, str(data.get("exam_time", "")))
         cur = con.execute(
             "INSERT INTO ct_exam (exam_time, project, link_label, link_url, link_text, "
             "note, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-            tuple(data.get(f, "") for f in EXAM_FIELDS) + (int(mx or 0) + 1, now, now))
+            tuple(data.get(f, "") for f in EXAM_FIELDS) + (pos, now, now))
         exam_id = cur.lastrowid
     return get_exam(exam_id) or {}
 

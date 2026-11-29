@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
   CalendarDays,
+  ChevronDown,
   FileText,
   ImagePlus,
   Link2,
@@ -11,6 +12,7 @@ import {
   ScanLine,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 
 import { AdminGate } from "../common/AdminGate";
@@ -18,19 +20,33 @@ import { AppModal, ConfirmDialog } from "../common/AppModal";
 import { ExitPresence } from "../common/Modal";
 import { PageHeader, PrivateBadge } from "../common/PageHeader";
 import { Empty, ErrorBlock, errText, Loading } from "../common/State";
-import { INPUT, BTN_PRIMARY, BTN_SECONDARY } from "../common/ui";
+import { INPUT, BTN_PRIMARY, BTN_SECONDARY, INPUT_SM } from "../common/ui";
+import { isUnauthorized } from "../common/http";
 import { ctAdminApi, type CtExam } from "./api";
+import { groupByYear, isTimeOrdered, sortByTime } from "./logic";
 
 /**
  * CT 检查记录管理页 /ct-admin（私有）
  *
  * 密码门用**全站操作密码**（与 /ct 的分享口令分开）——医生拿到分享口令
  * 只能看，改不了记录。管理页负责：
- * - 检查记录增删改查、上移/下移排序
- * - 每次检查的照片上传（二进制直传）/ 删除
+ * - 检查记录增删改查、上移/下移排序、按时间一键重排
+ * - 每次检查的照片上传（**支持多选批量**，上传完只更新那一张卡片，不整页重载）/ 删除
  *
  * 数据落 ``ct_exam`` / ``ct_photo`` 表，照片文件在服务器
  * ``/data/lottery/ct_photos/``，重部署不丢。
+ *
+ * 排版（2026-11-29 改）
+ * --------------------
+ * 报告多了以后「一屏一张大卡片」既长又不直观：改成**按年份分组的折叠列表**，
+ * 一行一次检查（第几次 / 日期 / 项目 / 照片数 / 操作），点开才展开详情与照片。
+ * 桌面端行内信息横向排列，手机端自动换行；照片缩略图用固定比例的方阵，
+ * 不再把 400px 高的原图铺满列表。
+ *
+ * 新增插位（2026-11-29 改）
+ * ------------------------
+ * 后端 ``create_exam`` 已按 ``exam_time`` 决定插入位置；前端新增成功后
+ * **滚动到这条记录并闪一下**，不再让人自己去列表底部找。
  */
 
 type FormState = {
@@ -42,9 +58,13 @@ type FormState = {
   note: string;
 };
 
-const EMPTY_FORM: FormState = {
-  exam_time: "", project: "", link_label: "", link_url: "", link_text: "", note: "",
-};
+/** 与后端 ``PHOTO_MIME_EXT`` 对齐（只用于给出更早的本地提示，最终以后端为准） */
+const PHOTO_ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
+const PHOTO_MIME_OK = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+/** 与后端 ``MAX_PHOTO_BYTES`` 一致，上传前先拦，省一次无效往返 */
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+
+type UploadProgress = { total: number; done: number; failed: string[] };
 
 export default function CTAdmin() {
   return (
@@ -70,34 +90,58 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [editing, setEditing] = useState<CtExam | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [confirmDel, setConfirmDel] = useState<CtExam | null>(null);
+  const [confirmSort, setConfirmSort] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [uploadingFor, setUploadingFor] = useState<number | null>(null);
+  const [progress, setProgress] = useState<Record<number, UploadProgress>>({});
   const [notice, setNotice] = useState<string | null>(null);
+  /** 展开的那次检查（同一时间只展开一条，避免又变成一屏大卡片） */
+  const [expanded, setExpanded] = useState<number | null>(null);
+  /** 新增成功后高亮的记录 id（2.5s 后自动消失） */
+  const [highlight, setHighlight] = useState<number | null>(null);
+  /** 筛选：关键字 + 年份（报告多了以后靠它快速定位） */
+  const [q, setQ] = useState("");
+  const [year, setYear] = useState("all");
+  const rowRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
-  const load = useCallback(() => {
-    setLoading(true);
-    setErr(null);
-    Promise.all([ctAdminApi.exams(), ctAdminApi.stats()])
-      .then(([items, s]) => {
-        setExams(items);
-        setStats(s);
-      })
-      .catch((e) => {
-        if ((e as { status?: number })?.status === 401) {
-          onUnauthorized();
-          return;
-        }
-        setErr(errText(e));
-      })
-      .finally(() => setLoading(false));
-  }, [onUnauthorized]);
+  /** 静默刷新（不置 loading，不清空当前列表 → 页面不闪、滚动位置不变） */
+  const load = useCallback(
+    (opts: { keepExpanded?: boolean; silent?: boolean } = {}) => {
+      if (!opts.silent) {
+        setLoading(true);
+        setErr(null);
+      }
+      return Promise.all([ctAdminApi.exams(), ctAdminApi.stats()])
+        .then(([items, s]) => {
+          setExams(items);
+          setStats(s);
+          setExpanded((cur) => {
+            if (opts.keepExpanded && cur !== null && items.some((e) => e.id === cur)) return cur;
+            // 默认展开最近一次（时间升序 → 最后一条最新）
+            return items.length ? items[items.length - 1].id : null;
+          });
+        })
+        .catch((e) => {
+          if (isUnauthorized(e)) {
+            onUnauthorized();
+            return;
+          }
+          setErr(errText(e));
+        })
+        .finally(() => {
+          if (!opts.silent) setLoading(false);
+        });
+    },
+    [onUnauthorized],
+  );
 
-  useEffect(load, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
-  const flash = (msg: string) => {
+  const flash = useCallback((msg: string) => {
     setNotice(msg);
-    setTimeout(() => setNotice(null), 2500);
-  };
+    window.setTimeout(() => setNotice(null), 2600);
+  }, []);
 
   const withBusy = async (fn: () => Promise<unknown>, okMsg?: string) => {
     setBusy(true);
@@ -105,8 +149,9 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
     try {
       await fn();
       if (okMsg) flash(okMsg);
-      await load();
+      load({ keepExpanded: true, silent: true });
     } catch (e) {
+      if (isUnauthorized(e)) return onUnauthorized();
       setErr(errText(e));
     } finally {
       setBusy(false);
@@ -129,6 +174,7 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
     void withBusy(() => ctAdminApi.deleteExam(id), "已删除检查记录");
   };
 
+  /** 上移/下移：只在「未筛选」时可点，否则列表顺序与真实 sort_order 对不上 */
   const move = (index: number, delta: number) => {
     const next = index + delta;
     if (next < 0 || next >= exams.length) return;
@@ -137,24 +183,159 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
     void withBusy(() => ctAdminApi.reorder(ids));
   };
 
-  const doUpload = async (examId: number, file: File) => {
-    setUploadingFor(examId);
-    setErr(null);
-    try {
-      await ctAdminApi.uploadPhoto(examId, file, "");
-      flash("照片已上传");
-      await load();
-    } catch (e) {
-      setErr(errText(e));
-    } finally {
-      setUploadingFor(null);
+  const resortByTime = () => {
+    setConfirmSort(false);
+    const ids = sortByTime(exams).map((e) => e.id);
+    void withBusy(() => ctAdminApi.reorder(ids), "已按检查时间重排");
+  };
+
+  /**
+   * 批量上传：一次选多张，**逐张顺序上传**（顺序 = 选图顺序，照片 sort_order 才不会乱），
+   * 每成功一张就把它追加到本地 state —— 不调 load()，页面不重载、滚动位置不跳。
+   */
+  const uploadMany = async (examId: number, files: FileList | File[]) => {
+    const list = Array.from(files).filter((f) => f.size > 0);
+    if (!list.length) return;
+
+    const failed: string[] = [];
+    const queue: File[] = [];
+    for (const f of list) {
+      // 类型/体积先本地拦一道，错误信息比后端 415/413 更具体
+      if (f.type && !PHOTO_MIME_OK.has(f.type)) {
+        failed.push(`${f.name}：不支持的格式（仅 JPG / PNG / WebP / GIF）`);
+      } else if (f.size > MAX_PHOTO_BYTES) {
+        failed.push(`${f.name}：${(f.size / 1024 / 1024).toFixed(1)} MB，超过 10 MB 上限`);
+      } else {
+        queue.push(f);
+      }
+    }
+    if (!queue.length) {
+      setProgress((p) => ({ ...p, [examId]: { total: list.length, done: 0, failed } }));
+      return;
+    }
+
+    // processed 已经包含「本地校验就没过」的那几张，进度条才与总张数对得上
+    let processed = list.length - queue.length;
+    const setPhase = (failedNow: string[]) =>
+      setProgress((p) => ({
+        ...p,
+        [examId]: { total: list.length, done: processed, failed: [...failedNow] },
+      }));
+    setPhase(failed);
+    let okCount = 0;
+    for (const f of queue) {
+      try {
+        const photo = await ctAdminApi.uploadPhoto(examId, f, "");
+        okCount += 1;
+        setExams((prev) =>
+          prev.map((e) =>
+            e.id === examId ? { ...e, photos: [...e.photos, photo] } : e,
+          ),
+        );
+        setStats((s) => (s ? { ...s, photos: s.photos + 1 } : s));
+      } catch (e) {
+        if (isUnauthorized(e)) {
+          setProgress((p) => {
+            const next = { ...p };
+            delete next[examId];
+            return next;
+          });
+          return onUnauthorized();
+        }
+        failed.push(`${f.name}：${errText(e)}`);
+      }
+      processed += 1;
+      setPhase(failed);
+    }
+    flash(
+      failed.length
+        ? `已上传 ${okCount} 张，${failed.length} 张失败`
+        : `已上传 ${okCount} 张照片`,
+    );
+    // 全成功就不留进度条；有失败则保留失败明细，等用户看完手动关掉
+    if (!failed.length) {
+      setProgress((p) => {
+        const next = { ...p };
+        delete next[examId];
+        return next;
+      });
     }
   };
 
-  const doDeletePhoto = async (examId: number, photoId: number) => {
-    void examId;
-    await withBusy(() => ctAdminApi.deletePhoto(photoId), "照片已删除");
+  const dismissProgress = (examId: number) => {
+    setProgress((p) => {
+      const next = { ...p };
+      delete next[examId];
+      return next;
+    });
   };
+
+  /** 删照片同样只改本地 state（不再整页重载） */
+  const doDeletePhoto = async (examId: number, photoId: number) => {
+    setErr(null);
+    try {
+      await ctAdminApi.deletePhoto(photoId);
+      setExams((prev) =>
+        prev.map((e) =>
+          e.id === examId ? { ...e, photos: e.photos.filter((p) => p.id !== photoId) } : e,
+        ),
+      );
+      setStats((s) => (s ? { ...s, photos: Math.max(0, s.photos - 1) } : s));
+      flash("照片已删除");
+    } catch (e) {
+      if (isUnauthorized(e)) return onUnauthorized();
+      setErr(errText(e));
+    }
+  };
+
+  /* ---------------- 筛选 / 分组 ---------------- */
+
+  const years = useMemo(() => {
+    const set = new Set<string>();
+    exams.forEach((e) => {
+      const m = (e.exam_time || "").match(/^(\d{4})/);
+      if (m) set.add(m[1]);
+    });
+    return Array.from(set).sort((a, b) => Number(b) - Number(a));
+  }, [exams]);
+
+  const filtered = useMemo(() => {
+    const kw = q.trim().toLowerCase();
+    return exams.filter((e) => {
+      const y = (e.exam_time || "").match(/^(\d{4})/)?.[1] || "";
+      if (year !== "all" && y !== year) return false;
+      if (!kw) return true;
+      return [e.exam_time, e.project, e.note, e.link_label, e.link_text]
+        .join(" ")
+        .toLowerCase()
+        .includes(kw);
+    });
+  }, [exams, q, year]);
+
+  const groups = useMemo(() => groupByYear(filtered), [filtered]);
+  const filtering = q.trim() !== "" || year !== "all";
+  const ordered = useMemo(() => isTimeOrdered(exams), [exams]);
+
+  /** 新增后：滚动到新记录 + 高亮。
+      ⚠️ 依赖里必须带 exams.length：新增后先 setState 再 load()，第一轮渲染时
+      新行还没进 DOM（rowRefs 拿不到），只监听 highlight 会滚不到任何地方。 */
+  const [scrolledFor, setScrolledFor] = useState<number | null>(null);
+  useEffect(() => {
+    if (highlight === null) return;
+    const node = rowRefs.current[highlight];
+    if (node && scrolledFor !== highlight) {
+      setScrolledFor(highlight);
+      window.requestAnimationFrame(() => {
+        const top = node.getBoundingClientRect().top + window.scrollY - 120;
+        window.scrollTo({ top, behavior: "smooth" });
+      });
+    }
+    const t = window.setTimeout(() => {
+      setHighlight(null);
+      setScrolledFor(null);
+    }, 2600);
+    return () => window.clearTimeout(t);
+  }, [highlight, exams.length, scrolledFor]);
 
   return (
     <div className="pt-8">
@@ -166,16 +347,29 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
         badge={<PrivateBadge />}
         size="compact"
         actions={
-          <button type="button" onClick={openCreate} className={`${BTN_PRIMARY} px-3 py-2 text-xs`}>
-            <Plus size={14} /> 新增检查
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {exams.length > 0 && !ordered && (
+              <button
+                type="button"
+                onClick={() => setConfirmSort(true)}
+                disabled={busy}
+                title="按检查时间升序重排（会覆盖手动调整的顺序）"
+                className={`${BTN_SECONDARY} px-3 py-2 text-xs`}
+              >
+                <CalendarDays size={14} /> 按时间重排
+              </button>
+            )}
+            <button type="button" onClick={openCreate} className={`${BTN_PRIMARY} px-3 py-2 text-xs`}>
+              <Plus size={14} /> 新增检查
+            </button>
+          </div>
         }
       />
 
       <div className="mt-6 space-y-4">
         {stats && (
-          <div className="glass flex flex-wrap items-center gap-4 rounded-2xl p-4 text-xs text-paper-700 shadow-card">
-            <span className="font-semibold text-paper-900">共 {stats.exams} 次检查</span>
+          <div className="glass flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-2xl px-4 py-3 text-xs text-paper-700 shadow-card">
+            <span className="font-semibold text-paper-900">{stats.exams} 次检查</span>
             <span>{stats.photos} 张照片</span>
             <span className="text-paper-500">照片存于服务器目录，重部署不丢</span>
           </div>
@@ -186,7 +380,7 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
             {notice}
           </div>
         )}
-        {err && <ErrorBlock message={err} onRetry={load} />}
+        {err && <ErrorBlock message={err} onRetry={() => load({ keepExpanded: true })} />}
         {loading && <Loading label="正在加载检查记录…" className="py-16" />}
 
         {!loading && !err && !exams.length && (
@@ -195,120 +389,282 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
           </div>
         )}
 
-        {!loading && !err && exams.map((e, i) => (
-          <div key={e.id} className="glass rounded-3xl p-5 shadow-card">
-            <div className="flex flex-wrap items-start gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-full bg-brand-blue/12 px-2.5 py-1 text-[11px] font-bold text-brand-blue">
-                    第 {i + 1} 次
-                  </span>
-                  {e.exam_time && (
-                    <span className="flex items-center gap-1 text-xs tabular-nums text-paper-700">
-                      <CalendarDays size={13} /> {e.exam_time}
-                    </span>
+        {/* 筛选条：报告多了靠它定位；桌面一行、手机两行 */}
+        {!loading && !err && exams.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              className={`${INPUT_SM} min-w-0 flex-1 sm:max-w-xs`}
+              value={q}
+              onChange={(ev) => setQ(ev.target.value)}
+              placeholder="搜索项目 / 日期 / 备注"
+              aria-label="搜索检查记录"
+            />
+            <select
+              className={`${INPUT_SM} cursor-pointer`}
+              value={year}
+              onChange={(ev) => setYear(ev.target.value)}
+              aria-label="按年份筛选"
+            >
+              <option value="all">全部年份</option>
+              {years.map((y) => (
+                <option key={y} value={y}>{y} 年</option>
+              ))}
+            </select>
+            {filtering && (
+              <span className="text-[11px] text-paper-500">
+                筛出 {filtered.length} / {exams.length} 次
+                <button
+                  type="button"
+                  onClick={() => { setQ(""); setYear("all"); }}
+                  className="ml-1.5 text-brand-blue underline decoration-brand-blue/40 underline-offset-2"
+                >
+                  清除
+                </button>
+              </span>
+            )}
+          </div>
+        )}
+
+        {!loading && !err && exams.length > 0 && !filtered.length && (
+          <div className="glass rounded-3xl shadow-card">
+            <Empty text="没有符合条件的检查" hint="换个关键字或年份试试。" />
+          </div>
+        )}
+
+        {/* 按年份分组的折叠列表 */}
+        {!loading && !err && groups.map((g) => (
+          <section key={g.year} className="space-y-2">
+            <div className="flex items-center gap-2 px-1 pt-1">
+              <span className="text-xs font-bold tabular-nums text-paper-700">{g.year}</span>
+              <span className="text-[11px] text-paper-500">{g.items.length} 次</span>
+              <span className="h-px flex-1 bg-paper-200" />
+            </div>
+
+            {g.items.map((e) => {
+              const i = exams.indexOf(e);
+              const open = expanded === e.id;
+              const p = progress[e.id];
+              const uploading = !!p && p.done < p.total;
+              return (
+                <div
+                  key={e.id}
+                  ref={(el) => { rowRefs.current[e.id] = el; }}
+                  className={`glass scroll-mt-28 overflow-hidden rounded-2xl shadow-card transition ${
+                    highlight === e.id ? "ring-2 ring-brand-blue/50" : ""
+                  }`}
+                >
+                  {/* 行头：手机两行（标题行 / 日期+操作行），桌面一行铺开 */}
+                  <div className="px-3 py-2.5 sm:flex sm:flex-wrap sm:items-center sm:gap-x-3 sm:px-4 sm:py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setExpanded(open ? null : e.id)}
+                      aria-expanded={open}
+                      className="press flex w-full min-w-0 items-center gap-2.5 text-left sm:w-auto sm:flex-1"
+                    >
+                      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand-blue/12 text-[11px] font-bold tabular-nums text-brand-blue">
+                        {i + 1}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold text-paper-900">
+                          {e.project || "（未填项目）"}
+                        </span>
+                        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 sm:hidden">
+                          <span className="whitespace-nowrap text-[11px] tabular-nums text-paper-600">
+                            {e.exam_time || "未填时间"}
+                          </span>
+                          {p && <UploadBadge p={p} uploading={uploading} />}
+                        </span>
+                      </span>
+                      <span className="hidden shrink-0 items-center gap-x-2 sm:flex">
+                        <span className="whitespace-nowrap text-xs font-medium tabular-nums text-paper-700">
+                          {e.exam_time || "未填时间"}
+                        </span>
+                        {e.link_url && (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-paper-100 px-1 text-[10px] text-paper-600">
+                            <Link2 size={9} /> 影像
+                          </span>
+                        )}
+                        {p && <UploadBadge p={p} uploading={uploading} />}
+                      </span>
+                      <ChevronDown
+                        size={15}
+                        className={`shrink-0 text-paper-500 transition ${open ? "rotate-180" : ""}`}
+                      />
+                    </button>
+
+                    <div className="mt-1.5 flex items-center justify-between gap-2 sm:mt-0 sm:shrink-0 sm:justify-end">
+                      <span className="rounded-full bg-paper-100 px-2 py-0.5 text-[10px] tabular-nums text-paper-600">
+                        {e.photos.length} 张
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          title={filtering ? "筛选状态下不能调序" : "上移"}
+                          aria-label="上移"
+                          disabled={busy || filtering || i === 0}
+                          onClick={() => move(i, -1)}
+                          className="press grid h-7 w-7 place-items-center rounded-lg border border-paper-200 text-paper-700 transition hover:bg-paper-100 disabled:opacity-30"
+                        >
+                          <ArrowUp size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          title={filtering ? "筛选状态下不能调序" : "下移"}
+                          aria-label="下移"
+                          disabled={busy || filtering || i === exams.length - 1}
+                          onClick={() => move(i, 1)}
+                          className="press grid h-7 w-7 place-items-center rounded-lg border border-paper-200 text-paper-700 transition hover:bg-paper-100 disabled:opacity-30"
+                        >
+                          <ArrowDown size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          title="编辑"
+                          aria-label="编辑"
+                          disabled={busy}
+                          onClick={() => openEdit(e)}
+                          className="press grid h-7 w-7 place-items-center rounded-lg border border-paper-200 text-paper-700 transition hover:bg-paper-100 disabled:opacity-30"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          title="删除"
+                          aria-label="删除"
+                          disabled={busy}
+                          onClick={() => setConfirmDel(e)}
+                          className="press grid h-7 w-7 place-items-center rounded-lg border border-paper-200 text-rose-600 transition hover:bg-rose-50 disabled:opacity-30"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 展开区：详情 + 照片 + 上传 */}
+                  {open && (
+                    <div className="border-t border-paper-100 px-3 pb-3 pt-3 sm:px-4">
+                      <dl className="grid gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2">
+                        <div className="flex gap-2">
+                          <dt className="w-16 shrink-0 text-paper-500">检查项目</dt>
+                          <dd className="min-w-0 break-words text-paper-800">{e.project || "未填"}</dd>
+                        </div>
+                        <div className="flex gap-2">
+                          <dt className="w-16 shrink-0 text-paper-500">检查时间</dt>
+                          <dd className="min-w-0 break-words tabular-nums text-paper-800">{e.exam_time || "未填"}</dd>
+                        </div>
+                        <div className="flex gap-2 sm:col-span-2">
+                          <dt className="w-16 shrink-0 text-paper-500">影像链接</dt>
+                          <dd className="min-w-0 flex-1 break-all text-paper-800">
+                            {e.link_url ? (
+                              <a
+                                href={e.link_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-brand-blue underline decoration-brand-blue/40 underline-offset-2"
+                              >
+                                {e.link_label || e.link_url}
+                              </a>
+                            ) : (
+                              e.link_label || "无"
+                            )}
+                            {e.link_text && <span className="ml-2 text-paper-500">{e.link_text}</span>}
+                          </dd>
+                        </div>
+                        {e.note && (
+                          <div className="flex gap-2 sm:col-span-2">
+                            <dt className="w-16 shrink-0 text-paper-500">备注</dt>
+                            <dd className="min-w-0 flex-1 whitespace-pre-wrap break-words text-paper-800">{e.note}</dd>
+                          </div>
+                        )}
+                      </dl>
+
+                      <div className="mt-3 border-t border-paper-100 pt-3">
+                        <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs font-medium text-paper-600">
+                          <ImagePlus size={13} />
+                          报告照片
+                          <span className="text-paper-500">· {e.photos.length} 张</span>
+                        </div>
+
+                        {e.photos.length > 0 && (
+                          <div className="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-6">
+                            {e.photos.map((ph) => (
+                              <div
+                                key={ph.id}
+                                className="group relative overflow-hidden rounded-lg border border-paper-200 bg-white"
+                              >
+                                <img
+                                  src={ph.url}
+                                  alt={ph.caption || "报告照片"}
+                                  loading="lazy"
+                                  className="block aspect-[3/4] w-full object-cover"
+                                />
+                                <button
+                                  type="button"
+                                  title="删除照片"
+                                  aria-label="删除照片"
+                                  disabled={busy}
+                                  onClick={() => void doDeletePhoto(e.id, ph.id)}
+                                  className="press absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-full bg-black/55 text-white transition focus:opacity-100 disabled:opacity-30 sm:opacity-0 sm:group-hover:opacity-100"
+                                >
+                                  <Trash2 size={11} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {p && p.failed.length > 0 && (
+                          <div className="mb-2 rounded-lg border border-amber-600/25 bg-amber-50 px-2.5 py-2 text-[11px] leading-relaxed text-amber-800">
+                            <div className="flex items-start justify-between gap-2">
+                              <ul className="min-w-0 flex-1 space-y-0.5">
+                                {p.failed.map((msg) => (
+                                  <li key={msg} className="break-all">· {msg}</li>
+                                ))}
+                              </ul>
+                              <button
+                                type="button"
+                                onClick={() => dismissProgress(e.id)}
+                                aria-label="关闭上传错误提示"
+                                className="press shrink-0"
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <label
+                          className={`${BTN_SECONDARY} inline-flex cursor-pointer px-3 py-2 text-xs ${
+                            uploading ? "pointer-events-none opacity-60" : ""
+                          }`}
+                        >
+                          {uploading ? <Upload size={14} className="animate-spin" /> : <Plus size={14} />}
+                          {uploading ? `上传中 ${p.done}/${p.total}` : "添加照片"}
+                          <input
+                            type="file"
+                            accept={PHOTO_ACCEPT}
+                            multiple
+                            className="hidden"
+                            disabled={busy || uploading}
+                            onChange={(ev) => {
+                              const files = ev.target.files;
+                              if (files?.length) void uploadMany(e.id, files);
+                              // 必须清空，否则连续选同一批文件不会触发 onChange
+                              ev.target.value = "";
+                            }}
+                          />
+                        </label>
+                        <span className="ml-2 text-[11px] text-paper-500">
+                          可多选，单张 ≤ 10 MB
+                        </span>
+                      </div>
+                    </div>
                   )}
                 </div>
-                <div className="mt-2 text-sm font-semibold text-paper-900">{e.project || "（未填项目）"}</div>
-                {e.link_label && (
-                  <div className="mt-1 flex items-center gap-1 truncate text-xs text-paper-600">
-                    <Link2 size={12} /> {e.link_label}
-                  </div>
-                )}
-                {e.link_text && <div className="mt-1 text-xs text-paper-600">{e.link_text}</div>}
-                {e.note && <div className="mt-1 whitespace-pre-wrap text-xs text-paper-600">{e.note}</div>}
-              </div>
-
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  title="上移"
-                  aria-label="上移"
-                  disabled={busy || i === 0}
-                  onClick={() => move(i, -1)}
-                  className="press grid h-8 w-8 place-items-center rounded-lg border border-paper-200 text-paper-700 transition hover:bg-paper-100 disabled:opacity-30"
-                >
-                  <ArrowUp size={14} />
-                </button>
-                <button
-                  type="button"
-                  title="下移"
-                  aria-label="下移"
-                  disabled={busy || i === exams.length - 1}
-                  onClick={() => move(i, 1)}
-                  className="press grid h-8 w-8 place-items-center rounded-lg border border-paper-200 text-paper-700 transition hover:bg-paper-100 disabled:opacity-30"
-                >
-                  <ArrowDown size={14} />
-                </button>
-                <button
-                  type="button"
-                  title="编辑"
-                  aria-label="编辑"
-                  disabled={busy}
-                  onClick={() => openEdit(e)}
-                  className="press grid h-8 w-8 place-items-center rounded-lg border border-paper-200 text-paper-700 transition hover:bg-paper-100 disabled:opacity-30"
-                >
-                  <Pencil size={14} />
-                </button>
-                <button
-                  type="button"
-                  title="删除"
-                  aria-label="删除"
-                  disabled={busy}
-                  onClick={() => setConfirmDel(e)}
-                  className="press grid h-8 w-8 place-items-center rounded-lg border border-paper-200 text-rose-600 transition hover:bg-rose-50 disabled:opacity-30"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            </div>
-
-            {/* 照片区 */}
-            <div className="mt-4 border-t border-paper-100 pt-4">
-              <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-paper-600">
-                <ImagePlus size={13} />
-                报告照片
-                <span className="text-paper-500">· {e.photos.length} 张</span>
-              </div>
-              {e.photos.length > 0 && (
-                <div className="mb-3 grid gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                  {e.photos.map((p) => (
-                    <div key={p.id} className="group relative overflow-hidden rounded-xl border border-paper-200 bg-white">
-                      <img src={p.url} alt={p.caption || "报告照片"} className="h-28 w-full object-cover" />
-                      <button
-                        type="button"
-                        title="删除照片"
-                        aria-label="删除照片"
-                        disabled={busy}
-                        onClick={() => void doDeletePhoto(e.id, p.id)}
-                        className="press absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-full bg-black/55 text-white opacity-0 transition group-hover:opacity-100 disabled:opacity-30"
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                      {p.caption && (
-                        <div className="truncate px-2 py-1 text-[10px] text-paper-600">{p.caption}</div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-              <label className={`${BTN_SECONDARY} inline-flex cursor-pointer px-3 py-2 text-xs`}>
-                {uploadingFor === e.id ? <Upload size={14} className="animate-spin" /> : <Plus size={14} />}
-                {uploadingFor === e.id ? "上传中…" : "添加照片"}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif"
-                  className="hidden"
-                  disabled={busy || uploadingFor !== null}
-                  onChange={(ev) => {
-                    const f = ev.target.files?.[0];
-                    if (f) void doUpload(e.id, f);
-                    ev.target.value = "";
-                  }}
-                />
-              </label>
-            </div>
-          </div>
+              );
+            })}
+          </section>
         ))}
       </div>
 
@@ -323,12 +679,24 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
               setBusy(true);
               setErr(null);
               try {
-                if (editing) await ctAdminApi.updateExam(editing.id, data);
-                else await ctAdminApi.createExam(data);
-                setFormOpen(false);
-                flash(editing ? "已保存修改" : "已新增检查");
-                await load();
+                if (editing) {
+                  await ctAdminApi.updateExam(editing.id, data);
+                  flash("已保存修改");
+                  setFormOpen(false);
+                  load({ keepExpanded: true, silent: true });
+                } else {
+                  const created = await ctAdminApi.createExam(data);
+                  flash("已新增检查");
+                  setFormOpen(false);
+                  // 新增后展开并高亮它（后端按时间插位，位置可能不在末尾）
+                  if (created?.id) {
+                    setExpanded(created.id);
+                    setHighlight(created.id);
+                  }
+                  load({ keepExpanded: true, silent: true });
+                }
               } catch (e) {
+                if (isUnauthorized(e)) return onUnauthorized();
                 setErr(errText(e));
               } finally {
                 setBusy(false);
@@ -349,7 +717,34 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
           />
         )}
       </ExitPresence>
+
+      <ExitPresence open={confirmSort}>
+        {confirmSort && (
+          <ConfirmDialog
+            title="按检查时间重排"
+            message="将按「检查时间」从早到晚重新排列全部记录，手动上下调整过的顺序会被覆盖。"
+            confirmText="重排"
+            danger={false}
+            onCancel={() => setConfirmSort(false)}
+            onConfirm={resortByTime}
+            busy={busy}
+          />
+        )}
+      </ExitPresence>
     </div>
+  );
+}
+
+/** 上传进度小徽章（行头里 PC / 手机两处复用同一段样式） */
+function UploadBadge({ p, uploading }: { p: UploadProgress; uploading: boolean }) {
+  return (
+    <span
+      className={`rounded px-1 text-[10px] font-medium ${
+        p.failed.length ? "bg-amber-100 text-amber-800" : "bg-brand-blue/12 text-brand-blue"
+      }`}
+    >
+      {uploading ? `上传中 ${p.done}/${p.total}` : `完成 ${p.done}/${p.total}`}
+    </span>
   );
 }
 
@@ -381,7 +776,11 @@ function ExamForm({
     <AppModal
       onClose={onClose}
       title={<><FileText size={16} className="text-brand-blue" /> {editing ? "编辑检查记录" : "新增检查记录"}</>}
-      description="填写检查信息；照片保存后在本页单独上传。"
+      description={
+        editing
+          ? "修改检查信息；照片在列表里展开该记录后上传。"
+          : "保存后会按「检查时间」自动插到对应位置；照片保存后再上传。"
+      }
       size="md"
       dismissable={!busy}
       footer={
@@ -401,7 +800,7 @@ function ExamForm({
       }
     >
       <div className="space-y-3 px-5 py-4">
-        <Field label="检查时间" hint="如 2026-11-10 18:56:38">
+        <Field label="检查时间" hint="如 2026-11-10 18:56:38（决定排在第几位）">
           <input className={INPUT} value={form.exam_time} onChange={set("exam_time")} placeholder="2026-11-10 18:56:38" />
         </Field>
         <Field label="检查项目">

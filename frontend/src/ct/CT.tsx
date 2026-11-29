@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays,
   Check,
@@ -24,7 +24,7 @@ import { copyText } from "../common/http";
 import { ctApi, type CtExam } from "./api";
 import { Lightbox, type LightboxImage } from "./Lightbox";
 import { LinkQrModal, LinkQrThumb } from "./LinkQrModal";
-import { scannableUrl, shortDate } from "./logic";
+import { groupByYear, monthDay, scannableUrl, shortDate, yearOf } from "./logic";
 
 /**
  * CT 检查记录分享页 /ct（只读）
@@ -92,6 +92,16 @@ function CTPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
   useEffect(load, [load]);
 
   const hasExams = exams.length > 0;
+
+  /** 卡片按年份分组（分组只影响排版，index 仍是原始下标 —— 跳转/预览都靠它） */
+  const groups = useMemo(
+    () =>
+      groupByYear(
+        exams.map((exam, index) => ({ exam, index })),
+        (it) => it.exam.exam_time,
+      ),
+    [exams],
+  );
 
   /**
    * 影像平台预建连（数据驱动）：管理页以后添加新平台的影像链接时，
@@ -286,7 +296,7 @@ function CTPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
                         <span className="text-sm font-bold tabular-nums text-paper-900">
                           第 {activeExam + 1} / {exams.length} 次
                         </span>
-                        <span className="text-xs font-medium text-paper-600">共 {exams.length} 次检查</span>
+                        <span className="hidden text-xs font-medium text-paper-600 sm:inline">共 {exams.length} 次检查</span>
                         <ChevronDown
                           size={13}
                           className={`ml-0.5 self-center text-paper-500 transition ${navOpen ? "rotate-180" : ""}`}
@@ -323,25 +333,27 @@ function CTPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
                   </div>
                 </div>
 
-                {/* 进度点 */}
-                <div className="mt-2.5 flex items-center gap-1.5">
-                  {exams.map((e, i) => (
-                    <button
-                      key={e.id}
-                      type="button"
-                      onClick={() => gotoExam(i)}
-                      title={`第 ${i + 1} 次 · ${shortDate(e.exam_time)}`}
-                      aria-label={`跳转到第 ${i + 1} 次检查`}
-                      className={`h-1.5 flex-1 rounded-full transition ${
-                        i === activeExam
-                          ? "bg-brand-blue"
-                          : i < activeExam
-                            ? "bg-brand-blue/35"
-                            : "bg-paper-300 hover:bg-brand-blue/30"
-                      }`}
-                    />
-                  ))}
-                </div>
+                {/* 进度点：超过 16 次就太细了，改用下拉列表定位 */}
+                {exams.length <= 16 && (
+                  <div className="mt-2.5 flex items-center gap-1.5">
+                    {exams.map((e, i) => (
+                      <button
+                        key={e.id}
+                        type="button"
+                        onClick={() => gotoExam(i)}
+                        title={`第 ${i + 1} 次 · ${shortDate(e.exam_time)}`}
+                        aria-label={`跳转到第 ${i + 1} 次检查`}
+                        className={`h-1.5 flex-1 rounded-full transition ${
+                          i === activeExam
+                            ? "bg-brand-blue"
+                            : i < activeExam
+                              ? "bg-brand-blue/35"
+                              : "bg-paper-300 hover:bg-brand-blue/30"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                )}
 
                 {/* 选择列表：绝对定位浮层，不撑高导航条 */}
                 {navOpen && (
@@ -357,8 +369,9 @@ function CTPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
                             : "text-paper-700 hover:bg-paper-100"
                         }`}
                       >
-                        <span className="w-12 shrink-0 font-semibold tabular-nums">第 {i + 1} 次</span>
-                        <span className="shrink-0 tabular-nums text-paper-600">{shortDate(e.exam_time)}</span>
+                        <span className="w-10 shrink-0 font-semibold tabular-nums text-paper-500">{i + 1}</span>
+                        <span className="w-10 shrink-0 font-semibold tabular-nums">{yearOf(e.exam_time) || "—"}</span>
+                        <span className="shrink-0 tabular-nums text-paper-600">{monthDay(e.exam_time)}</span>
                         <span className="min-w-0 flex-1 truncate text-paper-600">{e.project || "—"}</span>
                         {i === activeExam && <span className="shrink-0 text-[10px] font-semibold">当前</span>}
                       </button>
@@ -369,18 +382,27 @@ function CTPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
               </div>
             </div>
 
-            {/* 检查卡片：一次检查一个块，连续铺开 */}
-            <div className="space-y-4">
-              {exams.map((e, k) => (
-                <ExamCard
-                  key={e.id}
-                  exam={e}
-                  index={k}
-                  total={exams.length}
-                  onPhotoClick={(pi) => openPhoto(k, pi)}
-                  onShowQr={openQr}
-                  setRef={(el) => { cardRefs.current[k] = el; }}
-                />
+            {/* 检查卡片：按年份分组铺开（报告攒到十几份时，年份折行让「这是哪一年」一眼可见） */}
+            <div className="space-y-3">
+              {groups.map((g) => (
+                <section key={g.year} className="space-y-3">
+                  <div className="flex items-center gap-2 px-1">
+                    <span className="text-xs font-bold tabular-nums text-paper-700">{g.year}</span>
+                    <span className="text-[11px] text-paper-500">{g.items.length} 次</span>
+                    <span className="h-px flex-1 bg-paper-200" />
+                  </div>
+                  {g.items.map(({ exam, index: k }) => (
+                    <ExamCard
+                      key={exam.id}
+                      exam={exam}
+                      index={k}
+                      total={exams.length}
+                      onPhotoClick={(pi) => openPhoto(k, pi)}
+                      onShowQr={openQr}
+                      setRef={(el) => { cardRefs.current[k] = el; }}
+                    />
+                  ))}
+                </section>
               ))}
             </div>
 
@@ -446,11 +468,12 @@ function ExamCard({
       });
   };
   return (
-    <div ref={setRef} className="glass scroll-mt-40 overflow-hidden rounded-3xl shadow-card">
-      {/* 卡片头：第几次 + 日期 */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-paper-100 px-5 py-3">
-        <span className="rounded-full bg-brand-blue/12 px-2.5 py-1 text-[11px] font-bold text-brand-blue">
-          第 {index + 1} 次检查
+    <div ref={setRef} className="glass scroll-mt-40 overflow-hidden rounded-2xl shadow-card sm:rounded-3xl">
+      {/* 卡片头：第几次 + 日期（手机端省掉「第 x 次检查」字样，只留序号与日期） */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-paper-100 px-3.5 py-2.5 sm:px-5 sm:py-3">
+        <span className="rounded-full bg-brand-blue/12 px-2 py-0.5 text-[11px] font-bold tabular-nums text-brand-blue sm:px-2.5 sm:py-1">
+          <span className="sm:hidden">{index + 1}</span>
+          <span className="hidden sm:inline">第 {index + 1} 次检查</span>
         </span>
         {exam.exam_time && (
           <span className="flex items-center gap-1 text-xs font-medium tabular-nums text-paper-700">
@@ -463,7 +486,7 @@ function ExamCard({
         </span>
       </div>
 
-      <div className="space-y-3.5 p-5">
+      <div className="space-y-3 p-3.5 sm:space-y-3.5 sm:p-5">
         {/* 字段行：label + value 两列，紧凑清晰 */}
         <FieldRow icon={FileText} label="检查项目" value={exam.project} strong />
 
@@ -532,25 +555,27 @@ function ExamCard({
             <span className="text-paper-500">· {exam.photos.length} 张</span>
           </div>
           {exam.photos.length ? (
-            <div className="grid gap-3 sm:grid-cols-2">
+            /* 缩略图方阵：一张大图铺满会让「几次检查」变得极长，
+               方阵既能一眼数清几张，点开仍是原图全屏（可双指缩放）。 */
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-6">
               {exam.photos.map((p, i) => (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => onPhotoClick(i)}
-                  title="点击放大"
-                  className="press group overflow-hidden rounded-2xl border border-paper-200 bg-white text-left"
+                  title={p.caption || "点击放大"}
+                  aria-label={`查看第 ${i + 1} 张报告照片`}
+                  className="press group relative overflow-hidden rounded-xl border border-paper-200 bg-white"
                 >
                   <img
                     src={p.url}
                     alt={p.caption || "报告照片"}
-                    className="block max-h-[420px] w-full object-contain transition group-hover:opacity-90"
+                    loading="lazy"
+                    className="block aspect-[3/4] w-full object-cover transition group-hover:opacity-90"
                   />
-                  {p.caption && (
-                    <div className="border-t border-paper-100 px-3 py-1.5 text-[11px] text-paper-600">
-                      {p.caption}
-                    </div>
-                  )}
+                  <span className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-black/45 px-1.5 py-0.5 text-[10px] text-white opacity-0 transition group-hover:opacity-100">
+                    {p.caption || `第 ${i + 1} 张`}
+                  </span>
                 </button>
               ))}
             </div>
@@ -580,8 +605,8 @@ function FieldRow({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex gap-3 text-sm">
-      <span className="flex w-20 shrink-0 items-center gap-1.5 pt-0.5 text-xs font-medium text-paper-600">
+    <div className="flex gap-2.5 text-sm sm:gap-3">
+      <span className="flex w-[4.5rem] shrink-0 items-center gap-1.5 whitespace-nowrap pt-0.5 text-xs font-medium text-paper-600 sm:w-20">
         <Icon size={13} className="text-paper-500" />
         {label}
       </span>

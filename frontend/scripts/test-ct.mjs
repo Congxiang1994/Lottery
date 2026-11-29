@@ -7,7 +7,16 @@
  *
  * ⚠️ 注入式验证：INJECT_FAIL=1 时故意注入必失败断言，证明断言有效。
  */
-import { scannableUrl, shortDate } from "../src/ct/logic.ts";
+import {
+  groupByYear,
+  isTimeOrdered,
+  monthDay,
+  scannableUrl,
+  shortDate,
+  sortByTime,
+  timeKey,
+  yearOf,
+} from "../src/ct/logic.ts";
 import {
   DOUBLE_TAP_SCALE,
   IDENTITY,
@@ -57,6 +66,56 @@ eq("qr·非 http 协议拒绝", scannableUrl("javascript:alert(1)"), null);
 eq("qr·file 协议拒绝", scannableUrl("file:///etc/passwd"), null);
 eq("qr·不规范残缺链接", scannableUrl("https://"), null);
 eq("qr·undefined 输入", scannableUrl(undefined), null);
+
+/* ========================= 1.6 时间解析 / 排序 / 分组 ========================= */
+eq("timeKey·完整", timeKey("2026-11-10 18:56:38"), Date.UTC(2026, 10, 10, 18, 56, 38));
+eq("timeKey·只有日期", timeKey("2026-11-10"), Date.UTC(2026, 10, 10));
+eq("timeKey·斜杠分隔", timeKey("2026/11/10"), Date.UTC(2026, 10, 10));
+eq("timeKey·T 分隔", timeKey("2026-11-10T08:00"), Date.UTC(2026, 10, 10, 8, 0));
+eq("timeKey·空串", timeKey(""), null);
+eq("timeKey·中文填法", timeKey("去年体检"), null);
+eq("timeKey·undefined", timeKey(undefined), null);
+
+// 先后比较：短串不能因为「更短」就被排到前面
+ok("timeKey·同日带时间 >= 同日",
+  timeKey("2026-11-10 18:56:38") > timeKey("2026-11-10"));
+
+const rows = [
+  { id: 1, exam_time: "2026-11-10 18:56:38" },
+  { id: 2, exam_time: "2020-06-24 15:46:54" },
+  { id: 3, exam_time: "" },
+  { id: 4, exam_time: "2023-05-27 10:15:26" },
+  { id: 5, exam_time: "2026-11-10" },
+];
+eq("sortByTime·按时间升序、无时间排最后",
+  sortByTime(rows).map((r) => r.id).join(","), "2,4,5,1,3");
+// 时间相同的保持原相对顺序（稳定排序）
+eq("sortByTime·稳定", sortByTime([
+  { id: 9, exam_time: "2024-01-01" },
+  { id: 8, exam_time: "2024-01-01" },
+]).map((r) => r.id).join(","), "9,8");
+eq("isTimeOrdered·已有序", isTimeOrdered(sortByTime(rows)), true);
+eq("isTimeOrdered·乱序", isTimeOrdered(rows), false);
+
+eq("monthDay", monthDay("2026-11-10 18:56:38"), "11-10");
+eq("monthDay·非标准原样", monthDay("去年体检"), "去年体检");
+eq("yearOf", yearOf("2026-11-10"), "2026");
+eq("yearOf·空", yearOf(""), "");
+
+const grouped = groupByYear([
+  { id: 1, exam_time: "2020-06-24" },
+  { id: 2, exam_time: "2020-07-10" },
+  { id: 3, exam_time: "2026-01-21" },
+  { id: 4, exam_time: "" },
+]);
+eq("groupByYear·年份数与分组",
+  grouped.map((g) => `${g.year}:${g.items.length}`).join("|"), "2020:2|2026:1|未填时间:1");
+// 包装对象（分享页要同时保住原始下标）
+const wrapped = groupByYear(
+  [{ exam: { exam_time: "2026-01-01" }, index: 7 }],
+  (it) => it.exam.exam_time,
+);
+eq("groupByYear·自定义取值函数", wrapped[0]?.items[0]?.index, 7);
 
 /* ========================= 2. 缩放逻辑 ========================= */
 eq("distance·勾股", distance({ x: 0, y: 0 }, { x: 3, y: 4 }), 5);
