@@ -23,7 +23,7 @@ export interface LinkQrModalProps {
   url: string;
   /** 链接显示文字 */
   label: string;
-  /** 附加提示（如「身份证后6位」） —— 扫码后可能还要用到它 */
+  /** 附加提示（如「手机号后4位：1234」） —— 扫码后可能还要用到它 */
   hint?: string;
   onClose: () => void;
 }

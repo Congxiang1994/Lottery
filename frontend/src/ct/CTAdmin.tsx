@@ -860,7 +860,7 @@ function ExamForm({
         <Field label="影像链接 URL" hint="https://… 打开报告/影像的链接">
           <input className={INPUT} value={form.link_url} onChange={set("link_url")} placeholder="https://…" />
         </Field>
-        <Field label="影像链接备注" hint="如「身份证后6位：255617」，没有链接时也可单独填">
+        <Field label="影像链接备注" hint="如「手机号后4位：1234」，没有链接时也可单独填">
           <input className={INPUT} value={form.link_text} onChange={set("link_text")} placeholder="选填" />
         </Field>
         <Field label="备注">

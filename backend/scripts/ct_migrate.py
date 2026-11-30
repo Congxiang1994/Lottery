@@ -110,7 +110,7 @@ class ReportParser(HTMLParser):
             return
         m = re.match(r"^影像链接\s*[：:]\s*(.*)$", text)
         if m:
-            # 「影像链接：【身份证后6位：255617】」这类提示文字保留下来
+            # 「影像链接：【手机号后4位：1234】」这类提示文字保留下来
             self._cur["link_text"] = m.group(1).strip()[:config.MAX_LINK_TEXT_LEN]
             return
         # 其余行（如「报告照片：」）不入库；「暂无…」这类说明并进备注
