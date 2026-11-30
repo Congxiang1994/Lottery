@@ -485,7 +485,11 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
                       type="button"
                       onClick={() => setExpanded(open ? null : e.id)}
                       aria-expanded={open}
-                      className="press flex w-full min-w-0 items-center gap-2.5 text-left sm:w-auto sm:flex-1"
+                      /* ⚠️ no-shrink 是必须的：全局 `button:active{scale:.97}` 以中心缩放，
+                         898px 宽的行按下后右边界内缩约 13px，贴在右边缘的展开箭头会落到
+                         按钮外 → mouseup 在父 div、click 不触发（「点箭头没反应」的真因）。
+                         见 index.css 的 .no-shrink 注释。 */
+                      className="no-shrink flex w-full min-w-0 items-center gap-2.5 rounded-xl text-left transition-colors hover:bg-paper-100/60 sm:w-auto sm:flex-1"
                     >
                       <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand-blue/12 text-[11px] font-bold tabular-nums text-brand-blue">
                         {i + 1}
@@ -495,22 +499,30 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
                           {e.project || "（未填项目）"}
                         </span>
                         <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 sm:hidden">
+                          {e.link_url && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-paper-100 px-1 text-[10px] text-paper-600">
+                              <Link2 size={9} /> 影像
+                            </span>
+                          )}
+                          {p && <UploadBadge p={p} uploading={uploading} />}
                           <span className="whitespace-nowrap text-[11px] tabular-nums text-paper-600">
                             {e.exam_time || "未填时间"}
                           </span>
-                          {p && <UploadBadge p={p} uploading={uploading} />}
                         </span>
                       </span>
+                      {/* 右对齐块：**日期放最后**，徽章挂在日期左边。
+                          这样有没有「影像」徽章、有没有上传进度，日期的右边缘都不动 ——
+                          整列日期竖向对齐（原来徽章在日期右侧，有徽章的行日期会左移）。 */}
                       <span className="hidden shrink-0 items-center gap-x-2 sm:flex">
-                        <span className="whitespace-nowrap text-xs font-medium tabular-nums text-paper-700">
-                          {e.exam_time || "未填时间"}
-                        </span>
                         {e.link_url && (
                           <span className="inline-flex items-center gap-0.5 rounded bg-paper-100 px-1 text-[10px] text-paper-600">
                             <Link2 size={9} /> 影像
                           </span>
                         )}
                         {p && <UploadBadge p={p} uploading={uploading} />}
+                        <span className="whitespace-nowrap text-xs font-medium tabular-nums text-paper-700">
+                          {e.exam_time || "未填时间"}
+                        </span>
                       </span>
                       <ChevronDown
                         size={15}
