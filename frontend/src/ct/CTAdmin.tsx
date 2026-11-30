@@ -633,8 +633,10 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
                                     loading="lazy"
                                     className="block aspect-[3/4] w-full object-cover transition group-hover:opacity-90"
                                   />
-                                  <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/0 text-white opacity-0 transition group-hover:bg-black/25 group-hover:opacity-100">
-                                    <Maximize2 size={16} />
+                                  {/* 放大角标常显（与 /ct 检查结果同位置，都是右上角）：
+                                      手机没有 hover，只靠 hover 提示等于没提示。 */}
+                                  <span className="pointer-events-none absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-md bg-black/50 text-white">
+                                    <Maximize2 size={11} />
                                   </span>
                                 </button>
                                 {/* ⚠️ 删除按钮必须是预览按钮的**兄弟**，不能嵌在里面
@@ -649,7 +651,7 @@ function AdminPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
                                     ev.stopPropagation();
                                     void doDeletePhoto(e.id, ph.id);
                                   }}
-                                  className="press absolute right-1 top-1 z-10 grid h-5 w-5 place-items-center rounded-full bg-black/55 text-white transition focus:opacity-100 disabled:opacity-30 sm:opacity-0 sm:group-hover:opacity-100"
+                                  className="press absolute bottom-1 right-1 z-10 grid h-5 w-5 place-items-center rounded-full bg-black/55 text-white transition focus:opacity-100 disabled:opacity-30 sm:opacity-0 sm:group-hover:opacity-100"
                                 >
                                   <Trash2 size={11} />
                                 </button>

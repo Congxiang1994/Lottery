@@ -13,6 +13,7 @@ import {
   Info,
   Layers,
   Link2,
+  Maximize2,
 } from "lucide-react";
 
 import { AdminGate } from "../common/AdminGate";
@@ -593,6 +594,11 @@ function ExamCard({
                     loading="lazy"
                     className="block aspect-[3/4] w-full object-cover transition group-hover:opacity-90"
                   />
+                  {/* 放大角标：与 /ct-admin 一致，明确「这张可点开」
+                      —— 手机没有 hover，只靠 hover 提示等于没提示，所以常显。 */}
+                  <span className="pointer-events-none absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-md bg-black/50 text-white">
+                    <Maximize2 size={11} />
+                  </span>
                   <span className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-black/45 px-1.5 py-0.5 text-[10px] text-white opacity-0 transition group-hover:opacity-100">
                     {p.caption || `第 ${i + 1} 张`}
                   </span>
