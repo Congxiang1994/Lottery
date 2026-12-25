@@ -17,7 +17,17 @@
 
 - `dsh_release`：`tag` 主键，`version / title / published_at / html_url / prerelease / notes / fetched_at`，按发布时间倒序保留最近 100 条。
 - `dsh_check`：每次巡检一条（成功/失败都记），含 `checked_at / status / latest_version / previous_version / is_new / releases_count / elapsed_ms / error / source`，保留最近 200 条。
+- `dsh_mail_sender`（单行 `id=1`）：SMTP 主机 / 端口 / 发件人 / 授权码 / SSL 开关 / 启用开关；授权码只存 0600 库，接口只回 `password_set`。
+- `dsh_recipient`：收件邮箱 + 启用开关，最多 20 个。
+- `dsh_mail_log`：每次发信一条（含 `kind=release|test`、`status`、`error`），用于去重（`notified_recipients(version)`）与页面投递日志。
 - 建表统一走 `app.common.db.init_schema`，在 `main.py` 的 `lifespan` 中调用 `dsh_store.init()`，路径取自 `app.common.paths.db_path("dsh")`。
+
+## 私密邮件通知
+
+- 鉴权复用 `app.common.admin` 三件套：cookie `dsh_admin_session`、全站操作密码与防爆破流控；管理接口全部 `_require_session`，401 文案全站一致。
+- 发信在 `mailer.py`（纯 `smtplib`，默认 QQ 邮箱 `smtp.qq.com:465` SSL；取消 SSL 走 STARTTLS），由 `scheduler._dispatch_release_mails()` 仅在 `is_new=True` 时调用，且用 `asyncio.to_thread` 避免阻塞事件循环。
+- 每个版本对每个启用收件人只成功发送一次（`dsh_mail_log` 去重）；SMTP 失败只记日志并返回 `mail_failed`，不影响巡检成功状态。
+- 配置页 `/dsh-admin` 使用 `AdminGate` + `PageHeader` + `PrivateBadge`；公开看板 `/dsh` 只显示「邮件通知：已开启/未配置」，不泄露任何邮箱地址。
 
 ## 调度与并发
 
@@ -28,10 +38,10 @@
 
 ## 前后端落点
 
-- 后端：`backend/app/dsh/{config,store,crawler,scheduler,router}.py`；`main.py` 注册路由与 lifespan；`access/config.py` 补 `/dsh` 与 `/api/dsh` 的审计映射。
-- 前端：`frontend/src/dsh/{api.ts,Releases.tsx}`；`App.tsx` 懒加载路由，`common/apps.ts` 追加公开产品项（导航由 `Nav.tsx` 从该注册表自动推导）。
+- 后端：`backend/app/dsh/{config,store,crawler,mailer,scheduler,router}.py`；`main.py` 注册路由与 lifespan；`access/config.py` 补 `/dsh`、`/dsh-admin`、`/api/dsh/admin` 的审计映射与 `dsh_admin_session` cookie 名。
+- 前端：`frontend/src/dsh/{api.ts,Releases.tsx,DshAdmin.tsx}`；`App.tsx` 懒加载两个路由，`common/apps.ts` 追加公开 + 私有产品项（导航由 `Nav.tsx` 从该注册表自动推导）。
 - 页面不直连外网，只读 `/api/dsh/releases` 缓存；「立即检查」调用 `POST /api/dsh/check` 后刷新。颜色全部复用已做夜间映射的 `paper-*` / `rose-400/10` / `emerald-500/10` / `amber-100` 等类。
 
 ## 自检
 
-`backend/scripts/selftest.py` 的 `case_dsh_crawler_roundtrip` 用离线 fixture 真跑两轮调度，覆盖版本解析、新版本判定、SQLite 落库与公开接口；不依赖外网。另跑 `audit_style.py`、`audit-ui.mjs`、`npm test`、`tsc --noEmit`、`npm run build`。
+`backend/scripts/selftest.py` 的 `case_dsh_crawler_roundtrip` 用离线 fixture 真跑两轮调度，覆盖版本解析、新版本判定、SQLite 落库与公开接口；`case_dsh_mail_notifications` 覆盖密码门、脱敏配置、测试发信、新版自动发信与按版本去重。均不依赖外网。另跑 `audit_style.py`、`audit-ui.mjs`、`npm test`、`tsc --noEmit`、`npm run build`。

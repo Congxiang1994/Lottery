@@ -89,7 +89,8 @@ def case_guard_401() -> None:
     with TestClient(app) as c:
         for path in ("/api/trigger/tasks", "/api/story/admin/stories",
                      "/api/babysong/admin/downloads", "/api/access/summary",
-                     "/api/deals/admin/config", "/api/ct/exams"):
+                     "/api/deals/admin/config", "/api/ct/exams",
+                     "/api/dsh/admin/config"):
             r = c.get(path)
             assert r.status_code == 401, f"{path} 应 401，实际 {r.status_code}"
 
@@ -440,6 +441,91 @@ def case_dsh_crawler_roundtrip() -> None:
         crawler.fetch_releases = original
 
 
+def case_dsh_mail_notifications() -> None:
+    """DSH 私密邮件通知：密码门 + 脱敏配置 + 新版发信 + 去重 + 测试发信。"""
+    from fastapi.testclient import TestClient
+
+    from app.common import password, security
+    from app.dsh import crawler, mailer, scheduler, store
+    from app.main import app
+
+    store.init()
+    pw = "selftest-pass"
+    password.set_password(pw)
+    security.reset_failures()
+
+    sent: list[tuple[str, str, str]] = []
+    real_send = mailer.send_mail
+    real_fetch = crawler.fetch_releases
+
+    def fake_send(sender, to_addr, subject, body):
+        sent.append((to_addr, subject, body))
+        return True, ""
+
+    # TestClient 进入 lifespan 会立刻跑首轮巡检，因此先给旧版本，
+    # 配好发件人与收件人后再切到新版本，才能真实触发「新版发信」。
+    current_tag = ["dsh-v0.4.0-alpha.1"]
+
+    async def fake_fetch():
+        rel = crawler.parse_releases([{
+            "tag_name": current_tag[0],
+            "published_at": "2026-12-24T10:00:00Z" if "alpha.3" in current_tag[0] else "2026-12-23T10:00:00Z",
+            "html_url": f"https://github.com/deepseek-ai/DeepSeek-Harness/releases/tag/{current_tag[0]}",
+            "body": "- 测试更新摘要",
+        }])
+        return rel, {"official_site_ok": True, "repo_linked": True, "site_error": "", "source": "fixture"}
+
+    mailer.send_mail = fake_send
+    crawler.fetch_releases = fake_fetch
+    try:
+        with TestClient(app, base_url="https://selftest") as c:
+            assert c.get("/api/dsh/admin/config").status_code == 401
+            assert c.post("/api/dsh/admin/auth", json={"password": "wrong"}).status_code == 401
+            security.reset_failures()
+            assert c.post("/api/dsh/admin/auth", json={"password": pw}).status_code == 200
+            assert c.get("/api/dsh/admin/session").json()["valid"] is True
+
+            r = c.put("/api/dsh/admin/sender", json={
+                "host": "smtp.qq.com", "port": 465, "user": "sender@qq.com",
+                "password": "secret-auth-code", "use_ssl": True, "enabled": True,
+            })
+            assert r.status_code == 200, r.text
+            assert "secret-auth-code" not in r.text and r.json()["sender"]["password_set"] is True
+
+            r = c.put("/api/dsh/admin/recipients", json={"items": [
+                {"email": "a@example.com", "enabled": True},
+                {"email": "b@example.com", "enabled": False},
+            ]})
+            assert r.status_code == 200, r.text
+            assert c.get("/api/dsh/releases").json()["mail_enabled"] is True
+
+            r = c.post("/api/dsh/admin/test", json={})
+            assert r.status_code == 200 and r.json()["ok"] is True
+            assert [x[0] for x in sent] == ["a@example.com"]
+            assert "测试" in sent[0][1]
+
+            sent.clear()
+            current_tag[0] = "dsh-v0.4.0-alpha.3"
+            res = asyncio.run(scheduler.run_round(manual=True))
+            assert res["ok"] and res["is_new"] and res["mail_sent"] == 1
+            assert len(sent) == 1 and sent[0][0] == "a@example.com"
+            assert "0.4.0-alpha.3" in sent[0][1] and "测试更新摘要" in sent[0][2]
+
+            # 同一版本再次巡检不重复发信
+            res2 = asyncio.run(scheduler.run_round(manual=True))
+            assert res2["ok"] and not res2["is_new"] and res2["mail_sent"] == 0
+            assert len(sent) == 1
+
+            logs = c.get("/api/dsh/admin/config").json()["logs"]
+            assert any(l["kind"] == "release" and l["status"] == "ok" and l["version"] == "0.4.0-alpha.3"
+                       for l in logs)
+            assert c.post("/api/dsh/admin/logout").status_code == 200
+            assert c.get("/api/dsh/admin/session").json()["valid"] is False
+    finally:
+        mailer.send_mail = real_send
+        crawler.fetch_releases = real_fetch
+
+
 async def _fake_fetch(releases, site_error=""):
     return releases, {"official_site_ok": True, "repo_linked": True,
                       "site_error": site_error, "source": "fixture"}
@@ -592,6 +678,7 @@ CASES = [
     ("CT 照片上传与路径防护", case_ct_photo_upload),
     ("库路径单一真源", case_paths_single_source),
     ("DSH 版本巡检与新旧版本判定", case_dsh_crawler_roundtrip),
+    ("DSH 私密邮件通知与新版发信", case_dsh_mail_notifications),
     ("dsh-qa-mode 索引源巡检与版本/下载量判定", case_dsh_qa_mode_roundtrip),
     ("巡检看门狗无 UnboundLocalError", case_scheduler_watchdog),
 ]

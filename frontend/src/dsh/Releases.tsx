@@ -5,10 +5,12 @@
  * 页面本身不直连外网；「立即检查」走带冷却的后端接口。
  */
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Activity,
   ExternalLink,
   History,
+  Mail,
   Newspaper,
   RefreshCw,
   Rocket,
@@ -82,7 +84,7 @@ export default function Releases() {
   if (err && !data) return <ErrorBlock message={err} onRetry={load} />;
   if (!data) return <Empty text="还没有版本数据" hint="等待首次巡检完成后会自动展示" />;
 
-  const { latest, releases, checks, last_check: lastCheck, new_check: newCheck, scheduler, sources } = data;
+  const { latest, releases, checks, last_check: lastCheck, new_check: newCheck, mail_enabled, scheduler, sources } = data;
   const intervalMin = Math.round((sources?.interval_seconds || 3600) / 60);
 
   return (
@@ -94,6 +96,9 @@ export default function Releases() {
         iconClass="text-brand-gold"
         actions={
           <>
+            <Link to="/dsh-admin" className={`${BTN_SECONDARY} px-3 py-2 text-xs`}>
+              <Mail size={14} /> 通知设置
+            </Link>
             <a
               href={sources?.official_site || "https://www.deepseek.com/harness/"}
               target="_blank"
@@ -193,6 +198,12 @@ export default function Releases() {
               <dd className={`mt-1 font-semibold ${lastCheck?.status === "failed" ? "text-rose-600" : "text-paper-900"}`}>
                 {lastCheck ? (lastCheck.status === "ok" ? "成功" : "失败") : "—"}
                 {lastCheck?.releases_count ? ` · ${lastCheck.releases_count} 个版本` : ""}
+              </dd>
+            </div>
+            <div className="rounded-2xl border border-paper-100 bg-paper-50 p-3">
+              <dt className="text-paper-500">邮件通知</dt>
+              <dd className="mt-1 font-semibold text-paper-900">
+                {mail_enabled ? "已开启" : "未配置"}
               </dd>
             </div>
           </dl>

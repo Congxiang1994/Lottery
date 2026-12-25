@@ -26,3 +26,13 @@ CHECK_INTERVAL_SECONDS = max(60, int(os.environ.get("LOTTERY_DSH_INTERVAL_SECOND
 MANUAL_COOLDOWN_SECONDS = 60
 KEEP_CHECKS = 200
 KEEP_RELEASES = 100
+
+# ------------------------------------------------------------ 私有邮件通知
+
+COOKIE_NAME = "dsh_admin_session"
+SESSION_TTL_SECONDS = 12 * 3600
+MAX_RECIPIENTS = 20
+DEFAULT_SMTP_HOST = "smtp.qq.com"
+DEFAULT_SMTP_PORT = 465
+DEFAULT_SMTP_USE_SSL = True
+SMTP_TIMEOUT_SECONDS = 15

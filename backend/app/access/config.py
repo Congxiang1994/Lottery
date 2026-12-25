@@ -84,6 +84,7 @@ PAGE_FEATURES = (
     ("/ct", "ct"),
     ("/dsh-qa-mode", "dsh_qa_mode"),
     ("/dsh", "dsh"),
+    ("/dsh-admin", "dsh"),
 )
 
 # API 前缀 → 功能域（顺序敏感：/api/story/v1 必须在 /api/story 之前）
@@ -126,17 +127,19 @@ PRIVATE_PREFIXES = (
     "/api/babysong/admin",
     "/api/access",
     "/api/ct",
+    "/api/dsh/admin",
     "/trigger",
     "/story-admin",
     "/babysong-admin",
     "/access",
     "/ct-admin",
     "/ct",
+    "/dsh-admin",
 )
 
 # 已知会话 cookie 名。**只记录「带了哪个 cookie 名」，绝不记值**（见 §5.1 隐私约定）
 SESSION_COOKIES = ("trigger_session", "story_session", "babysong_session", "access_session",
-                   "ct_session", "ct_admin_session")
+                   "ct_session", "ct_admin_session", "dsh_admin_session")
 
 # query 脱敏：这些参数名的值一律替换为 ***
 SECRET_QUERY_KEYS = (

@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any
 
 from app.dsh import crawler, store
+from app.dsh import mailer
 from app.dsh.config import CHECK_INTERVAL_SECONDS, DB_PATH
 
 _loop_task: asyncio.Task | None = None
@@ -32,6 +33,38 @@ _started_wall: str = ""
 _LOCK_PATH = DB_PATH.parent / "dsh_fetch.lock"
 _WATCHDOG_INTERVAL_SECONDS = 60
 _STALL_SECONDS = 180
+
+
+def _dispatch_release_mails(release: dict[str, Any]) -> tuple[int, int]:
+    """给所有未通知过的启用收件人发新版邮件，返回 (成功数, 失败数)。"""
+    sender = store.get_sender()
+    if not (sender and sender["enabled"] and sender["user"] and sender["password"]):
+        return 0, 0
+    recipients = store.enabled_recipients()
+    if not recipients:
+        return 0, 0
+    version = release["version"]
+    todo = [r for r in recipients if r not in store.notified_recipients(version)]
+    if not todo:
+        return 0, 0
+    subject = mailer.release_subject(version)
+    body = mailer.release_body(
+        version, release.get("published_at", ""),
+        release.get("html_url", ""), release.get("notes", ""),
+    )
+    sent_at = crawler.now_str()
+    sent = failed = 0
+    for to in todo:
+        ok, err = mailer.send_mail(sender, to, subject, body)
+        store.log_mail(
+            sent_at=sent_at, recipient=to, version=version, kind="release",
+            status="ok" if ok else "failed", error=err,
+        )
+        if ok:
+            sent += 1
+        else:
+            failed += 1
+    return sent, failed
 
 
 async def run_round(*, manual: bool = False) -> dict[str, Any]:
@@ -54,6 +87,7 @@ async def run_round(*, manual: bool = False) -> dict[str, Any]:
     source = "manual" if manual else "scheduler"
     previous = store.latest_release()
     prev_version = previous["version"] if previous else ""
+    mail_sent = mail_failed = 0
 
     try:
         releases, meta = await crawler.fetch_releases()
@@ -72,6 +106,9 @@ async def run_round(*, manual: bool = False) -> dict[str, Any]:
             source=source,
         )
         store.cleanup()
+        if is_new:
+            # SMTP 是阻塞 IO，放线程池执行，失败不影响巡检成功状态
+            mail_sent, mail_failed = await asyncio.to_thread(_dispatch_release_mails, rows[0])
         result = {
             "ok": True,
             "checked_at": checked_at,
@@ -83,11 +120,13 @@ async def run_round(*, manual: bool = False) -> dict[str, Any]:
             "error": "",
             "site_error": meta.get("site_error", ""),
             "source": source,
+            "mail_sent": mail_sent,
+            "mail_failed": mail_failed,
         }
         if is_new:
             _logger.info(
-                "dsh 发现新版本：%s → %s（%s）",
-                prev_version, latest_version, rows[0]["html_url"],
+                "dsh 发现新版本：%s → %s（%s，通知邮件成功 %d / 失败 %d）",
+                prev_version, latest_version, rows[0]["html_url"], mail_sent, mail_failed,
             )
         return result
     except Exception as exc:  # noqa: BLE001 —— 单轮失败必须留痕，不允许终止循环
@@ -112,6 +151,8 @@ async def run_round(*, manual: bool = False) -> dict[str, Any]:
             "elapsed_ms": round((time.monotonic() - started) * 1000),
             "error": error,
             "source": source,
+            "mail_sent": 0,
+            "mail_failed": 0,
         }
     finally:
         if lock_fd >= 0:
