@@ -161,7 +161,7 @@ def _on_loop_done(task: asyncio.Task) -> None:
 
 
 async def _watchdog() -> None:
-    global _loop_task, _round_restarts
+    global _loop_task, _round_restarts, _last_heartbeat_mono
     while True:
         try:
             await asyncio.sleep(_WATCHDOG_INTERVAL_SECONDS)

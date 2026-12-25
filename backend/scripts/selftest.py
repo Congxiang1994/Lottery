@@ -522,6 +522,62 @@ def case_dsh_qa_mode_roundtrip() -> None:
         crawler.fetch_round = original
 
 
+def case_scheduler_watchdog() -> None:
+    """两个巡检看门狗跑满一轮重启分支，不因闭包变量声明缺失而炸。"""
+    import asyncio
+    import time
+    import types
+
+    from app.dsh import scheduler as dsh_sched
+    from app.dsh_qa_mode import scheduler as qa_sched
+
+    class _AliveTask:
+        def done(self) -> bool:
+            return False
+
+        def add_done_callback(self, _fn) -> None:
+            pass
+
+    class _FakeLoop:
+        def create_task(self, coro) -> _AliveTask:
+            coro.close()
+            return _AliveTask()
+
+    for name, mod in (("dsh", dsh_sched), ("dsh_qa_mode", qa_sched)):
+        orig_asyncio = mod.asyncio
+        orig_loop = mod._loop_task
+        orig_hb = mod._last_heartbeat_mono
+        orig_restarts = mod._round_restarts
+
+        calls = 0
+
+        async def fake_sleep(_seconds):
+            nonlocal calls
+            calls += 1
+            if calls >= 2:
+                raise asyncio.CancelledError
+
+        try:
+            mod.asyncio = types.SimpleNamespace(
+                sleep=fake_sleep,
+                CancelledError=asyncio.CancelledError,
+                get_running_loop=lambda: _FakeLoop(),
+            )
+            mod._last_heartbeat_mono = time.monotonic()
+            mod._loop_task = None  # 模拟循环失活，进入重启分支并写入 _last_heartbeat_mono
+            try:
+                asyncio.run(mod._watchdog())
+            except asyncio.CancelledError:
+                pass
+            assert mod._round_restarts == orig_restarts + 1, f"{name} 看门狗未重启"
+            assert mod._last_heartbeat_mono == 0.0, f"{name} 心跳未重置"
+        finally:
+            mod.asyncio = orig_asyncio
+            mod._loop_task = orig_loop
+            mod._last_heartbeat_mono = orig_hb
+            mod._round_restarts = orig_restarts
+
+
 CASES = [
     ("模块可导入", case_imports),
     ("路由已注册", case_routes_registered),
@@ -537,6 +593,7 @@ CASES = [
     ("库路径单一真源", case_paths_single_source),
     ("DSH 版本巡检与新旧版本判定", case_dsh_crawler_roundtrip),
     ("dsh-qa-mode 索引源巡检与版本/下载量判定", case_dsh_qa_mode_roundtrip),
+    ("巡检看门狗无 UnboundLocalError", case_scheduler_watchdog),
 ]
 
 
