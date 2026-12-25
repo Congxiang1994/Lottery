@@ -115,6 +115,7 @@ def admin_config(dsh_admin_session: str | None = Cookie(default=None)) -> dict[s
         "recipients": store.list_recipients(),
         "logs": store.list_mail_logs(30),
         "mail_enabled": store.mail_configured(),
+        "latest_version": (store.latest_release() or {}).get("version", ""),
         "defaults": {
             "host": DEFAULT_SMTP_HOST,
             "port": DEFAULT_SMTP_PORT,
@@ -204,17 +205,61 @@ async def admin_test_mail(
     subject = "[测试] DeepSeek Harness 版本通知"
     body = "这是一封来自家庭站点的测试邮件。\n若收到说明 SMTP 发件人配置正常，新版本发布时会自动通知。"
 
-    def _send() -> list[dict[str, Any]]:
-        results = []
-        sent_at = crawler.now_str()
-        for to in recipients:
-            ok, err = mailer.send_mail(sender, to, subject, body)
-            store.log_mail(
-                sent_at=sent_at, recipient=to, version="-", kind="test",
-                status="ok" if ok else "failed", error=err,
-            )
-            results.append({"recipient": to, "ok": ok, "error": err})
-        return results
-
-    results = await asyncio.to_thread(_send)
+    results = await asyncio.to_thread(
+        _send_mails, sender, recipients, subject, body, "-", "test",
+    )
     return {"ok": all(r["ok"] for r in results), "results": results}
+
+
+@router.post("/admin/notify")
+async def admin_notify_latest(
+    payload: dict | None = None, dsh_admin_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    """手动把当前最新版本发给全部启用收件人，或 ``{"to": "..."}`` 指定单个收件人。"""
+    _require_session(dsh_admin_session)
+    sender = store.get_sender()
+    if not (sender and sender["enabled"] and sender["user"] and sender["password"]):
+        raise HTTPException(status_code=400, detail="发件人尚未配置或已停用，请先保存 SMTP 配置")
+    latest = store.latest_release()
+    if not latest:
+        raise HTTPException(status_code=503, detail="暂无版本数据，请先执行一次巡检")
+
+    target = (payload or {}).get("to")
+    recipients = (
+        [_validate_email(str(target))]
+        if target else store.enabled_recipients()
+    )
+    if not recipients:
+        raise HTTPException(status_code=400, detail="没有启用的收件人，请先添加邮箱")
+
+    version = latest["version"]
+    subject = mailer.release_subject(version)
+    body = mailer.release_body(
+        version, latest.get("published_at", ""),
+        latest.get("html_url", ""), latest.get("notes", ""),
+    )
+    results = await asyncio.to_thread(
+        _send_mails, sender, recipients, subject, body, version, "manual",
+    )
+    return {
+        "ok": all(r["ok"] for r in results),
+        "version": version,
+        "results": results,
+    }
+
+
+def _send_mails(
+    sender: dict[str, Any], recipients: list[str], subject: str,
+    body: str, version: str, kind: str,
+) -> list[dict[str, Any]]:
+    """阻塞 SMTP 发送 + 写投递日志（由 asyncio.to_thread 调用）。"""
+    results: list[dict[str, Any]] = []
+    sent_at = crawler.now_str()
+    for to in recipients:
+        ok, err = mailer.send_mail(sender, to, subject, body)
+        store.log_mail(
+            sent_at=sent_at, recipient=to, version=version, kind=kind,
+            status="ok" if ok else "failed", error=err,
+        )
+        results.append({"recipient": to, "ok": ok, "error": err})
+    return results

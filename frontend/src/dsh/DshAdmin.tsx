@@ -1,11 +1,11 @@
 /**
  * DeepSeek Harness 版本通知设置 · /dsh-admin（私有）
  *
- * 全站操作密码门（AdminGate）→ 配置 SMTP 发件人 + 收件邮箱 + 发送测试 + 查看投递日志。
+ * 全站操作密码门（AdminGate）→ 配置 SMTP 发件人 + 收件邮箱 + 手动/自动发信 + 查看投递日志。
  * 新版本巡检时由后端自动发信；本页只管配置，不直连外网 SMTP。
  */
 import { useCallback, useEffect, useState } from "react";
-import { Check, LogOut, Mail, Plus, Send, Trash2 } from "lucide-react";
+import { Bell, Check, LogOut, Mail, Plus, Send, Trash2 } from "lucide-react";
 import { AdminGate } from "../common/AdminGate";
 import { PageHeader, PrivateBadge } from "../common/PageHeader";
 import { Empty, ErrorBlock, Loading, errText } from "../common/State";
@@ -47,6 +47,7 @@ function Panel({
   const [useSsl, setUseSsl] = useState(true);
   const [senderEnabled, setSenderEnabled] = useState(true);
   const [testTo, setTestTo] = useState("");
+  const [notifyTo, setNotifyTo] = useState("");
 
   // 收件人草稿
   const [draft, setDraft] = useState<DraftRecipient[]>([]);
@@ -124,6 +125,18 @@ function Panel({
         ok: res.ok,
         text: res.ok
           ? `测试邮件已发送：${res.results.map((r) => r.recipient).join("、")}`
+          : `发送失败：${res.results.map((r) => r.error || r.recipient).join("；")}`,
+      });
+      await load();
+    });
+
+  const notifyLatest = (to?: string) =>
+    run(to ? "notify-one" : "notify-all", async () => {
+      const res = await dshAdminApi.notify(to);
+      setMsg({
+        ok: res.ok,
+        text: res.ok
+          ? `最新版本 v${res.version} 已发送：${res.results.map((r) => r.recipient).join("、")}`
           : `发送失败：${res.results.map((r) => r.error || r.recipient).join("；")}`,
       });
       await load();
@@ -304,6 +317,14 @@ function Panel({
                 />
                 <span className="flex-1 break-all font-mono text-paper-900">{r.email}</span>
                 <button
+                  onClick={() => notifyLatest(r.email)}
+                  disabled={busy !== "" || !cfg.sender.password_set}
+                  title={`单独发送最新版本 v${cfg.latest_version || ""} 给 ${r.email}`}
+                  className={`${BTN_SECONDARY} px-2.5 py-1 text-[11px]`}
+                >
+                  <Send size={12} /> {busy === "notify-one" ? "发送中…" : "单独发送"}
+                </button>
+                <button
                   title="移除"
                   onClick={() => setDraft((d) => d.filter((_, i) => i !== idx))}
                   className={BTN_ICON}
@@ -313,6 +334,39 @@ function Panel({
               </div>
             ))
           )}
+        </div>
+      </section>
+
+      {/* 手动发送最新版本 */}
+      <section className={`${CARD} mt-5 p-6`}>
+        <h3 className="flex items-center gap-2 text-sm font-bold text-paper-900">
+          <Bell size={15} className="text-brand-gold" /> 手动发送最新版本
+        </h3>
+        <p className="mt-1 text-[11px] leading-relaxed text-paper-500">
+          当前最新版本：<span className="font-mono font-semibold text-paper-800">v{cfg.latest_version || "—"}</span>
+          （以巡检缓存为准）。手动发送会立即发信，不受自动通知的去重限制；自动巡检仍按版本去重。
+        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => notifyLatest()}
+            disabled={busy !== "" || !cfg.sender.password_set || !cfg.mail_enabled}
+            className={`${BTN_PRIMARY} px-4 py-2 text-xs`}
+          >
+            <Bell size={14} /> {busy === "notify-all" ? "发送中…" : "发送给全部启用收件人"}
+          </button>
+          <input
+            value={notifyTo}
+            onChange={(e) => setNotifyTo(e.target.value)}
+            className={`${INPUT_SM} w-56`}
+            placeholder="或指定单个邮箱"
+          />
+          <button
+            onClick={() => notifyLatest(notifyTo.trim())}
+            disabled={busy !== "" || !cfg.sender.password_set || !notifyTo.trim()}
+            className={`${BTN_SECONDARY} px-3 py-1.5 text-xs`}
+          >
+            <Send size={14} /> {busy === "notify-one" ? "发送中…" : "发给该邮箱"}
+          </button>
         </div>
       </section>
 
@@ -334,7 +388,9 @@ function Panel({
               {cfg.logs.map((l) => (
                 <tr key={l.id}>
                   <td className="py-2 pr-3 tabular-nums">{fmtTime(l.sent_at)}</td>
-                  <td className="py-2 pr-3">{l.kind === "test" ? "测试" : "新版通知"}</td>
+                  <td className="py-2 pr-3">
+                    {l.kind === "test" ? "测试" : l.kind === "manual" ? "手动发送" : "新版通知"}
+                  </td>
                   <td className="py-2 pr-3 font-mono">{l.recipient}</td>
                   <td className="py-2 pr-3 font-mono">{l.version}</td>
                   <td className={`py-2 ${l.status === "ok" ? "text-emerald-700" : "text-rose-600"}`}>

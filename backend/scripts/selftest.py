@@ -519,6 +519,22 @@ def case_dsh_mail_notifications() -> None:
             logs = c.get("/api/dsh/admin/config").json()["logs"]
             assert any(l["kind"] == "release" and l["status"] == "ok" and l["version"] == "0.4.0-alpha.3"
                        for l in logs)
+
+            # 手动发送最新版本：全部启用收件人 + 单个指定收件人（不受去重限制）
+            sent.clear()
+            r = c.post("/api/dsh/admin/notify", json={})
+            assert r.status_code == 200 and r.json()["ok"] and r.json()["version"] == "0.4.0-alpha.3"
+            assert [x[0] for x in sent] == ["a@example.com"]
+            assert "0.4.0-alpha.3" in sent[0][1]
+
+            sent.clear()
+            r = c.post("/api/dsh/admin/notify", json={"to": "single@example.com"})
+            assert r.status_code == 200 and r.json()["ok"]
+            assert [x[0] for x in sent] == ["single@example.com"]
+            assert c.post("/api/dsh/admin/notify", json={"to": "bad-email"}).status_code == 422
+            logs = c.get("/api/dsh/admin/config").json()["logs"]
+            assert sum(1 for l in logs if l["kind"] == "manual") == 2
+
             assert c.post("/api/dsh/admin/logout").status_code == 200
             assert c.get("/api/dsh/admin/session").json()["valid"] is False
     finally:

@@ -19,7 +19,7 @@
 - `dsh_check`：每次巡检一条（成功/失败都记），含 `checked_at / status / latest_version / previous_version / is_new / releases_count / elapsed_ms / error / source`，保留最近 200 条。
 - `dsh_mail_sender`（单行 `id=1`）：SMTP 主机 / 端口 / 发件人 / 授权码 / SSL 开关 / 启用开关；授权码只存 0600 库，接口只回 `password_set`。
 - `dsh_recipient`：收件邮箱 + 启用开关，最多 20 个。
-- `dsh_mail_log`：每次发信一条（含 `kind=release|test`、`status`、`error`），用于去重（`notified_recipients(version)`）与页面投递日志。
+- `dsh_mail_log`：每次发信一条（含 `kind=release|manual|test`、`status`、`error`），自动通知去重只看 `kind=release`（`notified_recipients(version)`），手动发送 `kind=manual` 不受去重限制。
 - 建表统一走 `app.common.db.init_schema`，在 `main.py` 的 `lifespan` 中调用 `dsh_store.init()`，路径取自 `app.common.paths.db_path("dsh")`。
 
 ## 私密邮件通知
@@ -27,6 +27,7 @@
 - 鉴权复用 `app.common.admin` 三件套：cookie `dsh_admin_session`、全站操作密码与防爆破流控；管理接口全部 `_require_session`，401 文案全站一致。
 - 发信在 `mailer.py`（纯 `smtplib`，默认 QQ 邮箱 `smtp.qq.com:465` SSL；取消 SSL 走 STARTTLS），由 `scheduler._dispatch_release_mails()` 仅在 `is_new=True` 时调用，且用 `asyncio.to_thread` 避免阻塞事件循环。
 - 每个版本对每个启用收件人只成功发送一次（`dsh_mail_log` 去重）；SMTP 失败只记日志并返回 `mail_failed`，不影响巡检成功状态。
+- `POST /api/dsh/admin/notify` 手动发送当前最新版本：`{"to": "..."}` 发给单个邮箱（允许名单外地址），`{}` 发给所有启用收件人；内容与自动通知一致（版本号、发布时间、中文更新摘要、发布说明链接），日志记为 `kind=manual`。
 - 配置页 `/dsh-admin` 使用 `AdminGate` + `PageHeader` + `PrivateBadge`；公开看板 `/dsh` 只显示「邮件通知：已开启/未配置」，不泄露任何邮箱地址。
 
 ## 调度与并发

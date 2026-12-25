@@ -94,7 +94,7 @@ export interface DshMailLog {
   sent_at: string;
   recipient: string;
   version: string;
-  kind: "release" | "test";
+  kind: "release" | "manual" | "test";
   status: "ok" | "failed";
   error: string;
 }
@@ -104,6 +104,7 @@ export interface DshAdminConfig {
   recipients: DshRecipient[];
   logs: DshMailLog[];
   mail_enabled: boolean;
+  latest_version: string;
   defaults: { host: string; port: number; use_ssl: boolean };
 }
 
@@ -124,4 +125,10 @@ export const dshAdminApi = {
     adminApi.post<{ ok: boolean; results: { recipient: string; ok: boolean; error: string }[] }>(
       "/test", to ? { to } : {},
     ),
+  notify: (to?: string) =>
+    adminApi.post<{
+      ok: boolean;
+      version: string;
+      results: { recipient: string; ok: boolean; error: string }[];
+    }>("/notify", to ? { to } : {}),
 };
