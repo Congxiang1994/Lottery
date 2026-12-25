@@ -118,7 +118,15 @@ async def run_round(*, manual: bool = False) -> dict[str, Any]:
 async def _loop() -> None:
     global _last_round_wall, _last_round_mono, _last_heartbeat_mono, _last_result
     _logger.info("dsh-qa-mode 索引巡检循环启动（间隔 %d 秒）", CHECK_INTERVAL_SECONDS)
+
+    async def _beat() -> None:
+        global _last_heartbeat_mono
+        while True:
+            await asyncio.sleep(20)
+            _last_heartbeat_mono = time.monotonic()
+
     while True:
+        ticker = asyncio.create_task(_beat())
         try:
             _last_heartbeat_mono = time.monotonic()
             _last_result = await run_round()
@@ -126,9 +134,16 @@ async def _loop() -> None:
                 _last_round_wall = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 _last_round_mono = time.monotonic()
         except asyncio.CancelledError:
+            ticker.cancel()
             raise
         except Exception:
             _logger.exception("dsh-qa-mode 巡检循环单轮异常")
+        finally:
+            ticker.cancel()
+            try:
+                await ticker
+            except asyncio.CancelledError:
+                pass
         remaining = CHECK_INTERVAL_SECONDS
         while remaining > 0:
             step = min(_WATCHDOG_INTERVAL_SECONDS, remaining)

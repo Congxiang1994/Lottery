@@ -21,7 +21,9 @@ NPM_PAGE = f"https://www.npmjs.com/package/{PACKAGE}"
 GUIDE_URL = "https://github.com/Congxiang1994/dsh-qa-mode/blob/main/docs/index-sources.md"
 USER_AGENT = "Mozilla/5.0 (compatible; LotterySite/1.0; +https://doudoutech.cloud/)"
 
-HTTP_TIMEOUT_SECONDS = 15
+HTTP_TIMEOUT_SECONDS = 10
+# 单源总时限（含重试与 JSON 解析），防止慢源把整轮拖过看门狗心跳阈值
+SOURCE_DEADLINE_SECONDS = 22
 # 每小时巡检一次；可通过环境变量覆盖（自检/调试用）
 CHECK_INTERVAL_SECONDS = max(60, int(os.environ.get("LOTTERY_DSH_QA_INTERVAL_SECONDS", "3600")))
 # 公开手动刷新的冷却时间，防止被刷接口

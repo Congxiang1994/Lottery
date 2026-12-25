@@ -21,6 +21,7 @@ from app.dsh_qa_mode.config import (
     NPM_REGISTRY,
     PACKAGE,
     SOURCES,
+    SOURCE_DEADLINE_SECONDS,
     USER_AGENT,
 )
 
@@ -227,10 +228,13 @@ async def _get_json(client: httpx.AsyncClient, url: str) -> Any:
             if resp.status_code != 200:
                 raise CrawlError(f"HTTP {resp.status_code}")
             return resp.json()
+        except httpx.TimeoutException:
+            # 慢源不重试：重试只会把单轮拖得更长，记为 unreachable 即可
+            raise
         except (httpx.HTTPError, ValueError, CrawlError) as exc:
             last_error = exc
             if attempt == 0:
-                await asyncio.sleep(0.8)
+                await asyncio.sleep(0.5)
     raise last_error or CrawlError("未知抓取错误")
 
 
@@ -238,7 +242,10 @@ async def fetch_round() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """并发拉取 npm 真源与全部索引源，返回 ``(npm_info, source_results)``。"""
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     async with httpx.AsyncClient(
-        timeout=HTTP_TIMEOUT_SECONDS, follow_redirects=True, headers=headers,
+        timeout=HTTP_TIMEOUT_SECONDS,
+        follow_redirects=True,
+        headers=headers,
+        limits=httpx.Limits(max_connections=8, max_keepalive_connections=8),
     ) as client:
         npm_raw, month_raw, week_raw = await asyncio.gather(
             _get_json(client, NPM_REGISTRY),
@@ -273,7 +280,9 @@ async def fetch_round() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 "error": "",
             }
             try:
-                data = await _get_json(client, url)
+                data = await asyncio.wait_for(
+                    _get_json(client, url), timeout=SOURCE_DEADLINE_SECONDS,
+                )
                 status, version, downloads, label, stars = classify(find_entry(data), npm["latest"])
                 base.update({
                     "status": status,
