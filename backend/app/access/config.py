@@ -82,6 +82,8 @@ PAGE_FEATURES = (
     ("/access", "access"),
     ("/ct-admin", "ct"),
     ("/ct", "ct"),
+    ("/dsh-qa-mode", "dsh_qa_mode"),
+    ("/dsh", "dsh"),
 )
 
 # API 前缀 → 功能域（顺序敏感：/api/story/v1 必须在 /api/story 之前）
@@ -95,6 +97,8 @@ API_FEATURES = (
     ("/api/stats", "stats"),
     ("/api/access", "access"),
     ("/api/ct", "ct"),
+    ("/api/dsh-qa-mode", "dsh_qa_mode"),
+    ("/api/dsh", "dsh"),
     ("/api", "other"),
 )
 
@@ -109,6 +113,8 @@ FEATURE_LABELS = {
     "stats": "访问统计",
     "access": "访问管理",
     "ct": "检查结果",
+    "dsh": "DSH 版本发布",
+    "dsh_qa_mode": "dsh-qa-mode 索引源",
     "other": "其他",
     "probe": "探测/扫描",
 }

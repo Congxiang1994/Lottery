@@ -60,7 +60,7 @@ def case_imports() -> None:
     import importlib
 
     for name in ("lottery", "hanzi", "babysong", "story", "trigger", "smzdm",
-                 "stats", "access", "ctshare"):
+                 "stats", "access", "ctshare", "dsh", "dsh_qa_mode"):
         importlib.import_module(f"app.{name}.router")
     importlib.import_module("app.main")
 
@@ -73,6 +73,8 @@ def case_routes_registered() -> None:
         "/api/health", "/api/v1/lotteries", "/api/hanzi/list", "/api/babysong/list",
         "/api/story/list", "/api/trigger/tasks", "/api/deals/list", "/api/stats/visit",
         "/api/access/summary", "/api/ct/exams",
+        "/api/dsh/releases",
+        "/api/dsh-qa-mode/overview",
     }
     missing = required - paths
     assert not missing, f"路由丢失: {sorted(missing)}"
@@ -371,6 +373,8 @@ def case_paths_single_source() -> None:
     from app.access import config as access_cfg
     from app.common.paths import DB_DIR
     from app.ctshare import config as ct_cfg
+    from app.dsh import config as dsh_cfg
+    from app.dsh_qa_mode import config as dsh_qa_cfg
     from app.lottery.services import results_store
     from app.smzdm import config as smzdm_cfg
     from app.story import config as story_cfg
@@ -378,11 +382,144 @@ def case_paths_single_source() -> None:
 
     for mod, name in ((access_cfg, "access"), (story_cfg, "story"),
                       (smzdm_cfg, "smzdm"), (trigger_cfg, "trigger"),
-                      (ct_cfg, "ctshare")):
+                      (ct_cfg, "ctshare"), (dsh_cfg, "dsh"),
+                      (dsh_qa_cfg, "dsh_qa_mode")):
         p = mod.DB_PATH
         assert p.parent == DB_DIR, f"{name}.DB_PATH 不在 DB_DIR 下: {p}"
         assert p.name == f"{name}.db", f"{name}.DB_PATH 文件名不对: {p.name}"
     assert results_store.DB_PATH.parent == DB_DIR
+
+
+def case_dsh_crawler_roundtrip() -> None:
+    """DSH 版本巡检：离线 payload 解析 + 真跑两轮调度 + 新版本判定 + 公开接口。"""
+    from fastapi.testclient import TestClient
+
+    from app.dsh import crawler, scheduler, store
+    from app.main import app
+
+    store.init()
+    assert crawler.parse_version("dsh-v0.4.0-alpha.1") == "0.4.0-alpha.1"
+    assert crawler.parse_harness_page("DeepSeek Harness github.com/deepseek-ai/deepseek-harness") == {
+        "official_page_ok": True, "repo_linked": True,
+    }
+    fixture = [
+        {
+            "tag_name": "dsh-v0.4.0-alpha.1",
+            "name": "v0.4.0-alpha.1",
+            "published_at": "2026-12-23T13:50:08Z",
+            "html_url": "https://github.com/deepseek-ai/DeepSeek-Harness/releases/tag/dsh-v0.4.0-alpha.1",
+            "prerelease": True,
+            "body": '<h3 id="cn-v0.4.0-alpha.1">新增功能</h3>- 新增辅助模型配置。<br>- 工作区支持多个本地目录。<h3 id="en-v0.4.0-alpha.1">Features</h3>',
+        }
+    ]
+    releases = crawler.parse_releases(fixture)
+    assert len(releases) == 1 and releases[0].version == "0.4.0-alpha.1"
+    assert "辅助模型配置" in releases[0].notes and "Features" not in releases[0].notes
+
+    original = crawler.fetch_releases
+    try:
+        crawler.fetch_releases = lambda: _fake_fetch(releases, "")
+        first = asyncio.run(scheduler.run_round(manual=True))
+        assert first["ok"] and first["latest_version"] == "0.4.0-alpha.1" and not first["is_new"]
+
+        newer = crawler.parse_releases([{**fixture[0], "tag_name": "dsh-v0.4.0-alpha.2",
+                                         "name": "v0.4.0-alpha.2",
+                                         "published_at": "2026-12-24T08:00:00Z"}])
+        crawler.fetch_releases = lambda: _fake_fetch(newer, "")
+        second = asyncio.run(scheduler.run_round(manual=True))
+        assert second["ok"] and second["is_new"] and second["previous_version"] == "0.4.0-alpha.1"
+        assert store.latest_release()["version"] == "0.4.0-alpha.2"
+        with TestClient(app) as c:
+            r = c.get("/api/dsh/releases")
+            assert r.status_code == 200
+            body = r.json()
+            assert body["latest"]["version"] == "0.4.0-alpha.2"
+            assert body["new_detected"] is True
+            assert len(body["checks"]) >= 2
+    finally:
+        crawler.fetch_releases = original
+
+
+async def _fake_fetch(releases, site_error=""):
+    return releases, {"official_site_ok": True, "repo_linked": True,
+                      "site_error": site_error, "source": "fixture"}
+
+
+def case_dsh_qa_mode_roundtrip() -> None:
+    """dsh-qa-mode 索引源巡检：版本解析 + 下载量提取 + 两轮调度 + 公开接口。"""
+    from fastapi.testclient import TestClient
+
+    from app.dsh_qa_mode import crawler, scheduler, store
+    from app.dsh_qa_mode.config import SOURCES
+    from app.main import app
+
+    store.init()
+    # 无序 versions[] 必须取最高 SemVer；feed 的 install 命令也要能提取版本
+    entry = {"versions": [{"version": "2.1.0"}, {"version": "2.2.1"}]}
+    assert crawler.version_of(entry) == "2.2.1"
+    assert crawler.version_of({"install": "dsh plugin add dsh-qa-mode@2.2.1"}) == "2.2.1"
+    assert crawler.find_entry({"plugins": [{"name": "other"}, {"name": "dsh-qa-mode"}]}) == {"name": "dsh-qa-mode"}
+    assert crawler.classify(None, "2.2.1")[0] == "absent"
+    assert crawler.classify({"versions": [{"version": "2.1.0"}]}, "2.2.1")[0] == "outdated"
+    dl_entry = {
+        "metadata": {"sortKeys": {"downloads_30d": 4948, "github_stars": 2}},
+    }
+    assert crawler.extract_downloads(dl_entry) == (4948, "")
+    assert crawler.extract_stars(dl_entry) == 2
+    assert crawler.extract_downloads({"npmDownloads": {"month": 5246}}) == (5246, "")
+    assert crawler.parse_npm_registry({"dist-tags": {"latest": "2.2.1"}, "time": {"2.2.1": "2026-12-25T03:52:14Z"}, "versions": {}})["latest"] == "2.2.1"
+    assert crawler.parse_npm_downloads({"downloads": 5020, "start": "2026-11-24", "end": "2026-12-23"})["downloads"] == 5020
+
+    npm = {
+        "latest": "2.2.1", "published_at": "2026-12-25T03:52:14Z", "versions_count": 24,
+        "downloads_week": 1101, "downloads_month": 5020,
+        "downloads_month_start": "2026-11-24", "downloads_month_end": "2026-12-23",
+    }
+    results = []
+    for idx, (sid, name, url, kind, optional) in enumerate(SOURCES):
+        if idx == 0:
+            status, version, downloads, label, stars = "listed", "2.2.1", 5100, "", 3
+        elif idx == 1:
+            status, version, downloads, label, stars = "outdated", "2.1.0", 4948, "", 2
+        elif idx == 2:
+            status, version, downloads, label, stars = "unreachable", None, None, "", None
+        else:
+            status, version, downloads, label, stars = "absent", None, None, "", None
+        results.append({
+            "source_id": sid, "name": name, "url": url, "kind": kind, "optional": int(optional),
+            "status": status, "version": version, "downloads": downloads,
+            "downloads_label": label, "stars": stars, "error": "timeout" if status == "unreachable" else "",
+        })
+
+    async def fake_fetch():
+        return npm, results
+
+    original = crawler.fetch_round
+    try:
+        crawler.fetch_round = fake_fetch
+        first = asyncio.run(scheduler.run_round(manual=True))
+        assert first["ok"] and first["npm_latest"] == "2.2.1"
+        assert first["listed_count"] == 1 and first["outdated_count"] == 1
+        assert first["unreachable_count"] == 1 and first["absent_count"] == len(SOURCES) - 3
+
+        newer = {**npm, "latest": "2.2.2"}
+        async def fake_fetch_newer():
+            return newer, results
+        crawler.fetch_round = fake_fetch_newer
+        second = asyncio.run(scheduler.run_round(manual=True))
+        assert second["ok"] and second["is_new"] and second["previous_version"] == "2.2.1"
+
+        with TestClient(app) as c:
+            r = c.get("/api/dsh-qa-mode/overview")
+            assert r.status_code == 200
+            body = r.json()
+            assert body["last_round"]["npm_latest"] == "2.2.2"
+            assert body["last_round"]["npm_downloads_month"] == 5020
+            assert len(body["sources"]) == len(SOURCES)
+            assert len(body["rounds"]) >= 2
+            assert body["scheduler"]["interval_seconds"] >= 60
+    finally:
+        crawler.fetch_round = original
 
 
 CASES = [
@@ -398,6 +535,8 @@ CASES = [
     ("CT 分享口令与全站口令隔离", case_ct_password_isolated),
     ("CT 照片上传与路径防护", case_ct_photo_upload),
     ("库路径单一真源", case_paths_single_source),
+    ("DSH 版本巡检与新旧版本判定", case_dsh_crawler_roundtrip),
+    ("dsh-qa-mode 索引源巡检与版本/下载量判定", case_dsh_qa_mode_roundtrip),
 ]
 
 

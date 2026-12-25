@@ -48,6 +48,8 @@ const DealsAdmin = lazy(() => import("./deals/DealsAdmin"));
 const CT = lazy(() => import("./ct/CT"));
 const CTAdmin = lazy(() => import("./ct/CTAdmin"));
 const WorkBuddy = lazy(() => import("./workbuddy/WorkBuddy"));
+const DshReleases = lazy(() => import("./dsh/Releases"));
+const QaModeIndexes = lazy(() => import("./dsh_qa_mode/QaModeIndexes"));
 
 export default function App() {
   const [lotteries, setLotteries] = useState<LotteryInfo[]>([]);
@@ -101,6 +103,8 @@ export default function App() {
                   <Route path="/ct" element={<CT />} />
                   <Route path="/ct-admin" element={<CTAdmin />} />
                   <Route path="/workbuddy" element={<WorkBuddy />} />
+                  <Route path="/dsh" element={<DshReleases />} />
+                  <Route path="/dsh-qa-mode" element={<QaModeIndexes />} />
                   {/* 兼容旧链接：/ 原为彩票首页，现统一指向聚合门户 */}
                   <Route path="*" element={<Portal />} />
                 </Routes>

@@ -32,6 +32,12 @@ from app.smzdm import scheduler as smzdm_scheduler
 from app.workbuddy import router as workbuddy_router
 from app.workbuddy import store as workbuddy_store
 from app.trigger import scheduler
+from app.dsh import router as dsh_router
+from app.dsh import scheduler as dsh_scheduler
+from app.dsh import store as dsh_store
+from app.dsh_qa_mode import router as dsh_qa_router
+from app.dsh_qa_mode import scheduler as dsh_qa_scheduler
+from app.dsh_qa_mode import store as dsh_qa_store
 from app.common import password as password_store
 from app.common.db import harden_dir
 from app.common.paths import DB_DIR
@@ -63,10 +69,18 @@ async def lifespan(app: FastAPI):
     downloads.resume_pending()
     # WorkBuddy 账号池：建表（凭据库独立、密钥文件 0600）
     workbuddy_store.init()
+    # DeepSeek Harness 版本发布：建表 + 每小时巡检循环（flock 多 worker 互斥）
+    dsh_store.init()
+    dsh_scheduler.start()
+    # dsh-qa-mode 索引源监控：建表 + 每小时巡检循环（flock 多 worker 互斥）
+    dsh_qa_store.init()
+    dsh_qa_scheduler.start()
     yield
     # 退出前把访问日志队列 flush 干净（否则最后 1 秒的记录会丢）
     access_store.shutdown()
     await smzdm_scheduler.stop()
+    await dsh_scheduler.stop()
+    await dsh_qa_scheduler.stop()
     await scheduler.stop()
 
 
@@ -86,6 +100,8 @@ app.include_router(access_router.router)
 app.include_router(ctshare_router.router)
 app.include_router(smzdm_router.router)
 app.include_router(workbuddy_router.router)
+app.include_router(dsh_router.router)
+app.include_router(dsh_qa_router.router)
 
 # 对外 API 调用明细日志：只处理 /api/story/v1/ 前缀，其他路由原样放行
 app.middleware("http")(v1_call_logger)
