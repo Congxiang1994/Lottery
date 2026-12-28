@@ -336,7 +336,10 @@ export default function QaModeIndexes() {
                 <th className="py-2 pr-3 font-medium">结果</th>
                 <th className="py-2 pr-3 font-medium">npm 版本</th>
                 <th className="py-2 pr-3 font-medium">30 天下载</th>
-                <th className="py-2 pr-3 font-medium">同步 / 落后 / 未收录 / 不可达</th>
+                <th className="py-2 pr-3 text-right font-medium">同步</th>
+                <th className="py-2 pr-3 text-right font-medium">落后</th>
+                <th className="py-2 pr-3 text-right font-medium">未收录</th>
+                <th className="py-2 pr-3 text-right font-medium">不可达</th>
                 <th className="py-2 pr-3 font-medium">触发方式</th>
                 <th className="py-2 font-medium">说明</th>
               </tr>
@@ -350,8 +353,11 @@ export default function QaModeIndexes() {
                   </td>
                   <td className="py-2 pr-3 font-mono">{r.npm_latest || "—"}</td>
                   <td className="py-2 pr-3 tabular-nums">{fmtNum(r.npm_downloads_month)}</td>
-                  <td className="py-2 pr-3 tabular-nums">
-                    {r.listed_count} / {r.outdated_count} / {r.absent_count} / {r.unreachable_count}
+                  <td className="py-2 pr-3 text-right tabular-nums">{r.listed_count}</td>
+                  <td className="py-2 pr-3 text-right tabular-nums">{r.outdated_count}</td>
+                  <td className="py-2 pr-3 text-right tabular-nums">{r.absent_count}</td>
+                  <td className={`py-2 pr-3 text-right tabular-nums ${r.unreachable_count ? "font-semibold text-rose-600" : ""}`}>
+                    {r.unreachable_count}
                   </td>
                   <td className="py-2 pr-3">{r.source === "manual" ? "手动" : "定时"}</td>
                   <td className="py-2 text-paper-500">{r.error || `${r.elapsed_ms} ms`}</td>
