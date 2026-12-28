@@ -556,6 +556,12 @@ def case_dsh_qa_mode_roundtrip() -> None:
     from app.main import app
 
     store.init()
+    # 上游 2026-12-28 全量核查后的清单口径（17 源 / 6 optional / 逐源根因）
+    assert len(SOURCES) == 17
+    assert {s[0] for s in SOURCES if s[4]} == {10, 12, 14, 15, 16, 17}
+    assert SOURCES[3][3] == "manual-review" and SOURCES[4][3] == "topic-auto"
+    assert SOURCES[5][3] == "manual-pr" and SOURCES[11][3] == "mirror-0.2only"
+    assert SOURCES[13][3] == "top120-auto" and all(s[5] for s in SOURCES)
     # 无序 versions[] 必须取最高 SemVer；feed 的 install 命令也要能提取版本
     entry = {"versions": [{"version": "2.1.0"}, {"version": "2.2.1"}]}
     assert crawler.version_of(entry) == "2.2.1"
@@ -578,7 +584,7 @@ def case_dsh_qa_mode_roundtrip() -> None:
         "downloads_month_start": "2026-11-24", "downloads_month_end": "2026-12-23",
     }
     results = []
-    for idx, (sid, name, url, kind, optional) in enumerate(SOURCES):
+    for idx, (sid, name, url, kind, optional, note) in enumerate(SOURCES):
         if idx == 0:
             status, version, downloads, label, stars = "listed", "2.2.1", 5100, "", 3
         elif idx == 1:
@@ -589,6 +595,7 @@ def case_dsh_qa_mode_roundtrip() -> None:
             status, version, downloads, label, stars = "absent", None, None, "", None
         results.append({
             "source_id": sid, "name": name, "url": url, "kind": kind, "optional": int(optional),
+            "note": note,
             "status": status, "version": version, "downloads": downloads,
             "downloads_label": label, "stars": stars, "error": "timeout" if status == "unreachable" else "",
         })

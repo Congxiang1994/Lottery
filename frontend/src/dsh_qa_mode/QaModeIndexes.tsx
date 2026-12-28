@@ -288,10 +288,19 @@ export default function QaModeIndexes() {
                         {meta.label}
                       </span>
                     </td>
-                    <td className="max-w-[240px] break-all py-2.5 text-[11px] text-paper-500">
-                      {s.error || (s.status === "outdated" && lastRound?.npm_latest
-                        ? `落后 npm latest v${lastRound.npm_latest}`
-                        : "")}
+                    <td className="max-w-[360px] break-words py-2.5 text-[11px] text-paper-500">
+                      {s.error ? (
+                        <span className="text-rose-600">{s.error}</span>
+                      ) : (
+                        <>
+                          {s.status === "outdated" && lastRound?.npm_latest && (
+                            <span className="mr-1 font-medium text-amber-700">
+                              落后 v{lastRound.npm_latest}
+                            </span>
+                          )}
+                          {s.note}
+                        </>
+                      )}
                     </td>
                   </tr>
                 );
@@ -303,7 +312,8 @@ export default function QaModeIndexes() {
         <p className="mt-4 text-[11px] leading-relaxed text-paper-500">
           版本真源为 npm <span className="font-mono">dist-tags.latest</span>，下载量真源为 npm Downloads API；
           表中「索引下载量」来自各索引自带的 30 天下载 / 热度字段，不同源统计口径可能不同，仅作分布参考。
-          索引滞后属于同步周期差异，不代表插件发布失败。
+          「说明」列标注各源未收录 / 滞后的根因（对齐 2026-12-28 上游全量核查）：区分待重建、待人工审核、
+          按设计过滤与无投稿入口，索引滞后不代表插件发布失败。
         </p>
       </section>
 

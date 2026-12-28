@@ -264,14 +264,15 @@ async def fetch_round() -> tuple[dict[str, Any], list[dict[str, Any]]]:
             "downloads_week_end": week.get("end", ""),
         })
 
-        async def one(source: tuple[int, str, str, str, bool]) -> dict[str, Any]:
-            sid, name, url, kind, optional = source
+        async def one(source: tuple[int, str, str, str, bool, str]) -> dict[str, Any]:
+            sid, name, url, kind, optional, note = source
             base = {
                 "source_id": sid,
                 "name": name,
                 "url": url,
                 "kind": kind,
                 "optional": int(optional),
+                "note": note,
                 "status": "unreachable",
                 "version": None,
                 "downloads": None,

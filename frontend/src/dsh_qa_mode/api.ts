@@ -10,6 +10,7 @@ export interface QaSourceSnapshot {
   url: string;
   kind: string;
   optional: number;
+  note: string;
   status: SourceStatus;
   version: string | null;
   downloads: number | null;
@@ -61,6 +62,7 @@ export interface QaOverview {
     url: string;
     kind: string;
     optional: boolean;
+    note: string;
   }>;
   links: {
     npm: string;

@@ -42,8 +42,8 @@ def get_overview() -> dict[str, Any]:
         "rounds": rounds,
         "scheduler": scheduler.status(),
         "catalog": [
-            {"id": sid, "name": name, "url": url, "kind": kind, "optional": optional}
-            for sid, name, url, kind, optional in SOURCES
+            {"id": sid, "name": name, "url": url, "kind": kind, "optional": optional, "note": note}
+            for sid, name, url, kind, optional, note in SOURCES
         ],
         "links": {
             "npm": NPM_PAGE,

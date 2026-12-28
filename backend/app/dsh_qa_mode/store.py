@@ -156,7 +156,7 @@ def latest_sources(round_id: int | None = None) -> list[dict[str, Any]]:
             rows = _rows(con, "SELECT * FROM qa_snapshot WHERE round_id = ?", (round_id,))
         by_id = {r["source_id"]: r for r in rows}
     out: list[dict[str, Any]] = []
-    for sid, name, url, kind, optional in SOURCES:
+    for sid, name, url, kind, optional, note in SOURCES:
         snap = by_id.get(sid)
         out.append({
             "source_id": sid,
@@ -164,6 +164,7 @@ def latest_sources(round_id: int | None = None) -> list[dict[str, Any]]:
             "url": url,
             "kind": kind,
             "optional": int(optional),
+            "note": note,
             "status": snap["status"] if snap else "absent",
             "version": snap["version"] if snap else None,
             "downloads": snap["downloads"] if snap else None,
