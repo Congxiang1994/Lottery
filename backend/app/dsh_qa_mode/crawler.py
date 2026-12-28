@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from datetime import datetime
 from typing import Any
@@ -16,12 +17,15 @@ import httpx
 
 from app.dsh_qa_mode.config import (
     HTTP_TIMEOUT_SECONDS,
+    MAX_CONCURRENT_FETCHES,
     NPM_DOWNLOADS_MONTH,
     NPM_DOWNLOADS_WEEK,
     NPM_REGISTRY,
     PACKAGE,
+    RETRY_BACKOFF_SECONDS,
     SOURCES,
     SOURCE_DEADLINE_SECONDS,
+    SOURCE_MAX_ATTEMPTS,
     USER_AGENT,
 )
 
@@ -34,6 +38,10 @@ DOWNLOADS_LABEL_RE = re.compile(r"^downloads-(.+)$", re.I)
 
 class CrawlError(Exception):
     """抓取或解析失败（由 scheduler 记为一次 failed 巡检）。"""
+
+
+class _FatalHttpError(CrawlError):
+    """4xx 等客户端错误，重试不会变好，直接记为单源失败。"""
 
 
 def now_str() -> str:
@@ -220,41 +228,65 @@ def parse_npm_downloads(payload: Any) -> dict[str, Any]:
     }
 
 
-async def _get_json(client: httpx.AsyncClient, url: str) -> Any:
+async def _request(
+    client: httpx.AsyncClient, url: str, extra_headers: dict[str, str] | None = None,
+) -> tuple[int, Any, httpx.Headers]:
+    """发一次请求；304 直接返回，200 的 JSON 解析放到线程里避免阻塞事件循环。"""
+    resp = await client.get(url, headers=extra_headers)
+    if resp.status_code == 304:
+        return 304, None, resp.headers
+    if resp.status_code >= 500:
+        raise CrawlError(f"HTTP {resp.status_code}")
+    if resp.status_code != 200:
+        raise _FatalHttpError(f"HTTP {resp.status_code}")
+    payload = await asyncio.to_thread(resp.json)
+    return 200, payload, resp.headers
+
+
+async def _get_json(
+    client: httpx.AsyncClient, url: str, extra_headers: dict[str, str] | None = None,
+) -> tuple[int, Any, httpx.Headers]:
+    """带退避重试的请求：超时 / 5xx / 网络抖动 / JSON 解析失败都会重试。"""
     last_error: Exception | None = None
-    for attempt in range(2):
+    for attempt in range(SOURCE_MAX_ATTEMPTS):
         try:
-            resp = await client.get(url)
-            if resp.status_code != 200:
-                raise CrawlError(f"HTTP {resp.status_code}")
-            return resp.json()
-        except httpx.TimeoutException:
-            # 慢源不重试：重试只会把单轮拖得更长，记为 unreachable 即可
+            return await _request(client, url, extra_headers)
+        except _FatalHttpError:
             raise
         except (httpx.HTTPError, ValueError, CrawlError) as exc:
             last_error = exc
-            if attempt == 0:
-                await asyncio.sleep(0.5)
+            if attempt + 1 < SOURCE_MAX_ATTEMPTS:
+                await asyncio.sleep(RETRY_BACKOFF_SECONDS[min(attempt, len(RETRY_BACKOFF_SECONDS) - 1)])
     raise last_error or CrawlError("未知抓取错误")
 
 
-async def fetch_round() -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """并发拉取 npm 真源与全部索引源，返回 ``(npm_info, source_results)``。"""
+async def fetch_round(
+    cache: dict[str, dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    """并发拉取 npm 真源与全部索引源，返回 ``(npm_info, source_results, cache_updates)``。
+
+    - ``cache``：按 URL 索引的 ETag / Last-Modified / 上次提取的插件条目；
+      命中 304 时零下载、零大 JSON 解析，直接复用条目按最新 npm 版本重新判定。
+    - 限制并发数，避免小机器带宽被打满造成随机超时。
+    """
+    cache = cache or {}
+    cache_updates: list[dict[str, Any]] = []
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    semaphore = asyncio.Semaphore(MAX_CONCURRENT_FETCHES)
     async with httpx.AsyncClient(
-        timeout=HTTP_TIMEOUT_SECONDS,
+        timeout=httpx.Timeout(connect=8, read=HTTP_TIMEOUT_SECONDS, write=8, pool=HTTP_TIMEOUT_SECONDS),
         follow_redirects=True,
         headers=headers,
-        limits=httpx.Limits(max_connections=8, max_keepalive_connections=8),
+        limits=httpx.Limits(max_connections=10, max_keepalive_connections=10),
     ) as client:
         npm_raw, month_raw, week_raw = await asyncio.gather(
             _get_json(client, NPM_REGISTRY),
             _optional_json(client, NPM_DOWNLOADS_MONTH),
             _optional_json(client, NPM_DOWNLOADS_WEEK),
         )
-        npm = parse_npm_registry(npm_raw)
-        month = parse_npm_downloads(month_raw)
-        week = parse_npm_downloads(week_raw)
+        npm = parse_npm_registry(npm_raw[1])
+        month = parse_npm_downloads(month_raw[1] if month_raw else None)
+        week = parse_npm_downloads(week_raw[1] if week_raw else None)
         npm.update({
             "downloads_month": month.get("downloads"),
             "downloads_month_start": month.get("start", ""),
@@ -280,27 +312,48 @@ async def fetch_round() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 "stars": None,
                 "error": "",
             }
-            try:
-                data = await asyncio.wait_for(
-                    _get_json(client, url), timeout=SOURCE_DEADLINE_SECONDS,
-                )
-                status, version, downloads, label, stars = classify(find_entry(data), npm["latest"])
-                base.update({
-                    "status": status,
-                    "version": version,
-                    "downloads": downloads,
-                    "downloads_label": label,
-                    "stars": stars,
-                })
-            except Exception as exc:  # noqa: BLE001 —— 单源失败必须如实记为 unreachable
-                base["error"] = f"{type(exc).__name__}: {exc}"[:200]
+            cached = cache.get(url) or {}
+            conditional: dict[str, str] = {}
+            if cached.get("etag"):
+                conditional["If-None-Match"] = cached["etag"]
+            if cached.get("last_modified"):
+                conditional["If-Modified-Since"] = cached["last_modified"]
+            async with semaphore:
+                try:
+                    code, payload, resp_headers = await asyncio.wait_for(
+                        _get_json(client, url, conditional or None),
+                        timeout=SOURCE_DEADLINE_SECONDS,
+                    )
+                    if code == 304:
+                        entry = json.loads(cached.get("entry_json") or "null")
+                    else:
+                        entry = find_entry(payload)
+                        cache_updates.append({
+                            "url": url,
+                            "etag": resp_headers.get("etag") or "",
+                            "last_modified": resp_headers.get("last-modified") or "",
+                            "entry_json": json.dumps(entry, ensure_ascii=False),
+                            "checked_at": now_str(),
+                        })
+                    status, version, downloads, label, stars = classify(entry, npm["latest"])
+                    base.update({
+                        "status": status,
+                        "version": version,
+                        "downloads": downloads,
+                        "downloads_label": label,
+                        "stars": stars,
+                    })
+                except Exception as exc:  # noqa: BLE001 —— 单源失败必须如实记为 unreachable
+                    base["error"] = f"{type(exc).__name__}: {exc}"[:200]
             return base
 
         results = await asyncio.gather(*(one(s) for s in SOURCES))
-    return npm, list(results)
+    return npm, list(results), cache_updates
 
 
-async def _optional_json(client: httpx.AsyncClient, url: str) -> Any:
+async def _optional_json(
+    client: httpx.AsyncClient, url: str,
+) -> tuple[int, Any, httpx.Headers] | None:
     """下载量接口失败不拖垮整轮巡检。"""
     try:
         return await _get_json(client, url)

@@ -18,6 +18,13 @@
 - 索引自带下载量按 `metadata.sortKeys.downloads_30d` / `downloads` / `npmDownloads.month` / `downloads` 依次提取，另记 `metadata.labels` 中的 `downloads-*`（如 `downloads-5k`）与 stars。各源口径不同，页面明确标注仅作参考。
 - npm registry 是硬依赖，失败则整轮记为 `failed` 并保留上一轮缓存；下载量接口与各索引源失败只影响对应字段，不拖垮整轮。
 
+## 稳定性与重试兜底
+
+- **限并发**：`MAX_CONCURRENT_FETCHES = 4`（单源总时限 40s，连接 8s / 读取 12s），避免小机器同时下载 8~49MB 的多个大 JSON 把带宽打满。
+- **重试**：`_get_json()` 对超时、5xx、网络抖动与 JSON 解析失败最多尝试 3 次，退避 0.6s / 1.5s；4xx 视为不可恢复，直接记为单源失败。大 JSON 解析走 `asyncio.to_thread`，不阻塞事件循环和看门狗心跳。
+- **304 条件请求**：`qa_http_cache` 表按 URL 保存 `etag` / `last_modified` 与本插件条目的精简 JSON（源索引未变时返回 304，无需重新下载与解析全文，且仍按最新 npm latest 重新判定版本状态）；实测冷轮 ~16s、热轮 ~1.4s。
+- **上次成功快照兜底**：单轮某源仍不可达时，`store.latest_sources()` 从最近一次成功快照回填版本与下载量，并设 `stale=True` / `last_ok_at`，页面明确标注「本轮不可达，沿用 HH:MM 数据」，避免偶发抖动造成整行空白。
+
 ## 表结构（`/data/lottery/dsh_qa_mode.db`）
 
 - `qa_round`：每轮一条，含 `checked_at / status / npm_latest / npm_published_at / npm_versions_count / npm_downloads_week / npm_downloads_month / npm_downloads_start / npm_downloads_end / listed_count / outdated_count / absent_count / unreachable_count / elapsed_ms / error / source`，保留最近 100 轮。

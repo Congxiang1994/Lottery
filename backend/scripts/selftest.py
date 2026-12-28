@@ -600,8 +600,8 @@ def case_dsh_qa_mode_roundtrip() -> None:
             "downloads_label": label, "stars": stars, "error": "timeout" if status == "unreachable" else "",
         })
 
-    async def fake_fetch():
-        return npm, results
+    async def fake_fetch(cache=None):
+        return npm, results, []
 
     original = crawler.fetch_round
     try:
@@ -612,8 +612,8 @@ def case_dsh_qa_mode_roundtrip() -> None:
         assert first["unreachable_count"] == 1 and first["absent_count"] == len(SOURCES) - 3
 
         newer = {**npm, "latest": "2.2.2"}
-        async def fake_fetch_newer():
-            return newer, results
+        async def fake_fetch_newer(cache=None):
+            return newer, results, []
         crawler.fetch_round = fake_fetch_newer
         second = asyncio.run(scheduler.run_round(manual=True))
         assert second["ok"] and second["is_new"] and second["previous_version"] == "2.2.1"
@@ -629,6 +629,78 @@ def case_dsh_qa_mode_roundtrip() -> None:
             assert body["scheduler"]["interval_seconds"] >= 60
     finally:
         crawler.fetch_round = original
+
+    # 条件请求缓存 + 单轮不可达时的上次成功快照兜底
+    cache_row = {
+        "url": SOURCES[0][2], "etag": '"abc"', "last_modified": "",
+        "entry_json": '{"versions": [{"version": "2.2.2"}], "downloads": 777}',
+        "checked_at": "2026-12-28 10:00:00",
+    }
+    store.record_round(
+        checked_at="2026-12-28 10:00:00", status="ok", npm=npm,
+        results=[{**results[0], "status": "listed", "version": "2.2.2", "downloads": 777}],
+        cache_updates=[cache_row], source="manual",
+    )
+    assert store.http_cache_map()[SOURCES[0][2]]["etag"] == '"abc"'
+    failed_results = [{**results[0], "status": "unreachable", "version": None, "downloads": None,
+                       "error": "ReadTimeout"}]
+    broken_round = store.record_round(
+        checked_at="2026-12-28 11:00:00", status="ok", npm=npm,
+        results=failed_results, source="manual",
+    )
+    first = store.latest_sources(broken_round["id"])[0]
+    assert first["status"] == "unreachable" and first["stale"] is True
+    assert first["version"] == "2.2.2" and first["downloads"] == 777
+    assert first["last_ok_at"] == "2026-12-28 10:00:00"
+
+
+def case_dsh_qa_mode_retry() -> None:
+    """超时与 5xx 会重试，4xx 不重试；304 命中复用缓存条目。"""
+    import asyncio
+    import httpx
+
+    from app.dsh_qa_mode import crawler
+
+    calls = []
+
+    async def fake_request(client, url, extra_headers=None):
+        calls.append(extra_headers)
+        if len(calls) < 3:
+            raise httpx.ReadTimeout("slow")
+        return 200, {"plugins": [{"name": "dsh-qa-mode", "version": "2.3.0"}]}, {}
+
+    original = crawler._request
+    original_backoff = crawler.RETRY_BACKOFF_SECONDS
+    try:
+        crawler.RETRY_BACKOFF_SECONDS = (0, 0)
+        crawler._request = fake_request
+        code, payload, _ = asyncio.run(crawler._get_json(None, "https://example.com/index.json"))
+        assert code == 200 and len(calls) == 3
+    finally:
+        crawler._request = original
+        crawler.RETRY_BACKOFF_SECONDS = original_backoff
+
+    calls.clear()
+
+    async def fake_404(client, url, extra_headers=None):
+        calls.append(1)
+        raise crawler._FatalHttpError("HTTP 404")
+
+    try:
+        crawler._request = fake_404
+        try:
+            asyncio.run(crawler._get_json(None, "https://example.com/index.json"))
+        except crawler._FatalHttpError:
+            pass
+        assert len(calls) == 1, "4xx 不应重试"
+    finally:
+        crawler._request = original
+
+    # 304 命中时直接按缓存条目与最新 npm 版本重新判定
+    cached_entry = {"versions": [{"version": "2.2.4"}]}
+    assert crawler.classify(cached_entry, "2.3.0")[0] == "outdated"
+    assert crawler.classify(cached_entry, "2.2.4")[0] == "listed"
+    assert crawler.classify(None, "2.3.0")[0] == "absent"
 
 
 def case_scheduler_watchdog() -> None:
@@ -703,6 +775,7 @@ CASES = [
     ("DSH 版本巡检与新旧版本判定", case_dsh_crawler_roundtrip),
     ("DSH 私密邮件通知与新版发信", case_dsh_mail_notifications),
     ("dsh-qa-mode 索引源巡检与版本/下载量判定", case_dsh_qa_mode_roundtrip),
+    ("dsh-qa-mode 抓取重试与 304 缓存判定", case_dsh_qa_mode_retry),
     ("巡检看门狗无 UnboundLocalError", case_scheduler_watchdog),
 ]
 

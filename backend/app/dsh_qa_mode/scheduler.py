@@ -56,7 +56,8 @@ async def run_round(*, manual: bool = False) -> dict[str, Any]:
     prev_version = previous["npm_latest"] if previous else ""
 
     try:
-        npm, results = await crawler.fetch_round()
+        cache = store.http_cache_map()
+        npm, results, cache_updates = await crawler.fetch_round(cache=cache)
         elapsed_ms = round((time.monotonic() - started) * 1000)
         latest_version = npm["latest"]
         row = store.record_round(
@@ -64,6 +65,7 @@ async def run_round(*, manual: bool = False) -> dict[str, Any]:
             status="ok",
             npm=npm,
             results=results,
+            cache_updates=cache_updates,
             elapsed_ms=elapsed_ms,
             source=source,
         )

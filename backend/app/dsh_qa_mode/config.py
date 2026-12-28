@@ -22,9 +22,14 @@ NPM_PAGE = f"https://www.npmjs.com/package/{PACKAGE}"
 GUIDE_URL = "https://github.com/Congxiang1994/dsh-qa-mode/blob/main/docs/index-sources.md"
 USER_AGENT = "Mozilla/5.0 (compatible; LotterySite/1.0; +https://doudoutech.cloud/)"
 
-HTTP_TIMEOUT_SECONDS = 10
-# 单源总时限（含重试与 JSON 解析），防止慢源把整轮拖过看门狗心跳阈值
-SOURCE_DEADLINE_SECONDS = 22
+HTTP_TIMEOUT_SECONDS = 12
+# 单源总时限（含多次重试与 JSON 解析），留出慢源恢复空间；轮内心跳每 20s 保活
+SOURCE_DEADLINE_SECONDS = 40
+# 限制同时下载的大 JSON 条数，避免小机器带宽被打满导致随机超时
+MAX_CONCURRENT_FETCHES = 4
+# 单源最多 3 次尝试（首次 + 2 次重试），超时 / 5xx / 网络抖动都会重试
+SOURCE_MAX_ATTEMPTS = 3
+RETRY_BACKOFF_SECONDS = (0.6, 1.5)
 # 每小时巡检一次；可通过环境变量覆盖（自检/调试用）
 CHECK_INTERVAL_SECONDS = max(60, int(os.environ.get("LOTTERY_DSH_QA_INTERVAL_SECONDS", "3600")))
 # 公开手动刷新的冷却时间，防止被刷接口

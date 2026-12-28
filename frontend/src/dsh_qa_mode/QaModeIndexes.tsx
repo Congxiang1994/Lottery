@@ -290,7 +290,12 @@ export default function QaModeIndexes() {
                     </td>
                     <td className="max-w-[360px] break-words py-2.5 text-[11px] text-paper-500">
                       {s.error ? (
-                        <span className="text-rose-600">{s.error}</span>
+                        <span className="text-rose-600">
+                          {s.stale && s.last_ok_at
+                            ? `本轮不可达，沿用 ${fmtTime(s.last_ok_at)} 数据 · `
+                            : ""}
+                          {s.error}
+                        </span>
                       ) : (
                         <>
                           {s.status === "outdated" && lastRound?.npm_latest && (
@@ -313,7 +318,8 @@ export default function QaModeIndexes() {
           版本真源为 npm <span className="font-mono">dist-tags.latest</span>，下载量真源为 npm Downloads API；
           表中「索引下载量」来自各索引自带的 30 天下载 / 热度字段，不同源统计口径可能不同，仅作分布参考。
           「说明」列标注各源未收录 / 滞后的根因（对齐 2026-12-28 上游全量核查）：区分待重建、待人工审核、
-          按设计过滤与无投稿入口，索引滞后不代表插件发布失败。
+          按设计过滤与无投稿入口，索引滞后不代表插件发布失败。抓取侧采用限并发、超时重试与 ETag/304 条件请求，
+          单轮偶发不可达时沿用上次成功快照兜底并标明时间。
         </p>
       </section>
 

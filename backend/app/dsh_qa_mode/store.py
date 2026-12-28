@@ -40,6 +40,16 @@ CREATE TABLE IF NOT EXISTS qa_snapshot (
     error            TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (round_id, source_id)
 );
+
+-- 条件请求缓存：存 ETag / Last-Modified 与本插件条目的精简 JSON，
+-- 命中 304 时无需重复下载 8~49MB 的索引全文。
+CREATE TABLE IF NOT EXISTS qa_http_cache (
+    url           TEXT PRIMARY KEY,
+    etag          TEXT NOT NULL DEFAULT '',
+    last_modified TEXT NOT NULL DEFAULT '',
+    entry_json    TEXT NOT NULL DEFAULT 'null',
+    checked_at    TEXT NOT NULL DEFAULT ''
+);
 """
 
 
@@ -58,6 +68,7 @@ def record_round(
     status: str,
     npm: dict[str, Any] | None = None,
     results: list[dict[str, Any]] | None = None,
+    cache_updates: list[dict[str, Any]] | None = None,
     elapsed_ms: int = 0,
     error: str = "",
     source: str = "",
@@ -124,7 +135,21 @@ def record_round(
                     for r in results
                 ],
             )
+        if cache_updates:
+            con.executemany(
+                """INSERT OR REPLACE INTO qa_http_cache
+                   (url, etag, last_modified, entry_json, checked_at)
+                   VALUES (:url, :etag, :last_modified, :entry_json, :checked_at)""",
+                cache_updates,
+            )
     return {"id": round_id, **round_row}
+
+
+def http_cache_map() -> dict[str, dict[str, Any]]:
+    """读取各索引源的条件请求缓存（按 URL 索引）。"""
+    with get_conn(DB_PATH) as con:
+        rows = _rows(con, "SELECT * FROM qa_http_cache")
+    return {r["url"]: r for r in rows}
 
 
 def list_rounds(limit: int = 12) -> list[dict[str, Any]]:
@@ -146,18 +171,47 @@ def last_round(*, source: str = "") -> dict[str, Any] | None:
 
 
 def latest_sources(round_id: int | None = None) -> list[dict[str, Any]]:
-    """返回一轮巡检的各源状态（按 SOURCES 清单顺序，缺失源填占位）。"""
+    """返回一轮巡检的各源状态（按 SOURCES 清单顺序）。
+
+    单轮不可达时，用最近一次成功快照的版本与下载量兜底，并标注 ``stale=True``
+    与 ``last_ok_at``，避免页面在偶发网络抖动时整行变空。
+    """
     if round_id is None:
         latest = last_round()
         round_id = latest["id"] if latest else None
     by_id: dict[int, dict[str, Any]] = {}
+    fallback_by_id: dict[int, dict[str, Any]] = {}
     if round_id is not None:
         with get_conn(DB_PATH) as con:
             rows = _rows(con, "SELECT * FROM qa_snapshot WHERE round_id = ?", (round_id,))
+            older = _rows(
+                con,
+                """SELECT s.*, r.checked_at AS last_ok_at FROM qa_snapshot s
+                   JOIN qa_round r ON r.id = s.round_id
+                   WHERE s.round_id < ? AND s.version IS NOT NULL
+                   ORDER BY s.round_id DESC LIMIT 200""",
+                (round_id,),
+            )
         by_id = {r["source_id"]: r for r in rows}
+        for row in older:
+            fallback_by_id.setdefault(row["source_id"], row)
     out: list[dict[str, Any]] = []
     for sid, name, url, kind, optional, note in SOURCES:
         snap = by_id.get(sid)
+        stale = False
+        last_ok_at = None
+        version = snap["version"] if snap else None
+        downloads = snap["downloads"] if snap else None
+        downloads_label = snap["downloads_label"] if snap else ""
+        stars = snap["stars"] if snap else None
+        if (not snap or snap["status"] == "unreachable") and sid in fallback_by_id:
+            prev = fallback_by_id[sid]
+            version = prev["version"]
+            downloads = prev["downloads"]
+            downloads_label = prev["downloads_label"]
+            stars = prev["stars"]
+            stale = True
+            last_ok_at = prev["last_ok_at"]
         out.append({
             "source_id": sid,
             "name": name,
@@ -166,10 +220,12 @@ def latest_sources(round_id: int | None = None) -> list[dict[str, Any]]:
             "optional": int(optional),
             "note": note,
             "status": snap["status"] if snap else "absent",
-            "version": snap["version"] if snap else None,
-            "downloads": snap["downloads"] if snap else None,
-            "downloads_label": snap["downloads_label"] if snap else "",
-            "stars": snap["stars"] if snap else None,
+            "version": version,
+            "downloads": downloads,
+            "downloads_label": downloads_label,
+            "stars": stars,
+            "stale": stale,
+            "last_ok_at": last_ok_at,
             "error": snap["error"] if snap else "",
         })
     return out

@@ -16,6 +16,8 @@ export interface QaSourceSnapshot {
   downloads: number | null;
   downloads_label: string;
   stars: number | null;
+  stale: boolean;
+  last_ok_at: string | null;
   error: string;
 }
 
