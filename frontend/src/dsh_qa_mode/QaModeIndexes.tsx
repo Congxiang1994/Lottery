@@ -156,7 +156,7 @@ export default function QaModeIndexes() {
       {actionErr && <ErrorBlock className="mt-4" message={actionErr} onRetry={refreshNow} />}
 
       {/* 核心指标 */}
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <section className={`${CARD} p-5`}>
           <div className="flex items-center gap-2 text-xs font-semibold text-paper-600">
             <Radar size={14} className="text-brand-gold" /> npm 最新版本
@@ -220,7 +220,7 @@ export default function QaModeIndexes() {
           <h3 className="flex items-center gap-2 text-sm font-bold text-paper-900">
             <Radar size={15} className="text-brand-gold" /> 各索引源收录情况（{counts.all}）
           </h3>
-          <div className={SEGMENTED}>
+          <div className={`${SEGMENTED} flex-wrap`}>
             {FILTERS.map((f) => (
               <button
                 key={f.id}
@@ -241,7 +241,78 @@ export default function QaModeIndexes() {
           </div>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
+        {/* 手机端用卡片列表，避免 7 列横向滚动；桌面端保持原表格 */}
+        <div className="mt-4 space-y-2.5 md:hidden">
+          {visibleSources.map((s) => {
+            const meta = STATUS_META[s.status] || STATUS_META.absent;
+            return (
+              <div key={s.source_id} className={`${CARD_COMPACT} p-3.5`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <a
+                      href={s.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block break-words text-xs font-semibold text-paper-900 underline decoration-paper-300 underline-offset-2"
+                    >
+                      {s.source_id}. {s.name}
+                    </a>
+                    <div className="mt-1 flex items-center gap-1.5 text-[10px] text-paper-500">
+                      <span className="font-mono">{s.kind}</span>
+                      {s.optional === 1 && (
+                        <span className="rounded-full border border-paper-200 px-1.5 py-0.5">optional</span>
+                      )}
+                    </div>
+                  </div>
+                  <span className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.cls}`}>
+                    {s.status === "unreachable" && <AlertCircle size={10} />}
+                    {meta.label}
+                  </span>
+                </div>
+                <dl className="mt-2.5 grid grid-cols-3 gap-2 rounded-xl border border-paper-100 bg-paper-50 p-2.5 text-center">
+                  <div>
+                    <dt className="text-[10px] text-paper-500">收录版本</dt>
+                    <dd className="mt-0.5 font-mono text-xs font-semibold text-paper-900">
+                      {s.version ? `v${s.version}` : "—"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] text-paper-500">索引下载</dt>
+                    <dd className="mt-0.5 text-xs font-semibold tabular-nums text-paper-900">
+                      {s.downloads != null ? fmtNum(s.downloads) : (s.downloads_label || "—")}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] text-paper-500">Stars</dt>
+                    <dd className="mt-0.5 text-xs font-semibold tabular-nums text-paper-900">
+                      {fmtNum(s.stars)}
+                    </dd>
+                  </div>
+                </dl>
+                {(s.error || s.note) && (
+                  <p className={`mt-2 break-words text-[11px] leading-relaxed ${s.error ? "text-rose-600" : "text-paper-500"}`}>
+                    {s.error ? (
+                      <>
+                        {s.stale && s.last_ok_at ? `本轮不可达，沿用 ${fmtTime(s.last_ok_at)} 数据 · ` : ""}
+                        {s.error}
+                      </>
+                    ) : (
+                      <>
+                        {s.status === "outdated" && lastRound?.npm_latest && (
+                          <span className="mr-1 font-medium text-amber-700">落后 v{lastRound.npm_latest}</span>
+                        )}
+                        {s.note}
+                      </>
+                    )}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+          {visibleSources.length === 0 && <Empty text="该状态下暂无索引源" />}
+        </div>
+
+        <div className="mt-4 hidden overflow-x-auto md:block">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-paper-200 text-paper-500">
               <tr>
@@ -328,7 +399,46 @@ export default function QaModeIndexes() {
         <h3 className="flex items-center gap-2 text-sm font-bold text-paper-900">
           <History size={15} className="text-brand-gold" /> 最近巡检记录
         </h3>
-        <div className="mt-4 overflow-x-auto">
+        {/* 手机端巡检记录卡片 */}
+        <div className="mt-4 space-y-2.5 md:hidden">
+          {rounds.map((r) => (
+            <div key={r.id} className={`${CARD_COMPACT} p-3.5`}>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="text-xs font-semibold tabular-nums text-paper-900">{fmtTime(r.checked_at)}</span>
+                <span className={`text-[11px] font-semibold ${r.status === "failed" ? "text-rose-600" : "text-emerald-700"}`}>
+                  {r.status === "ok" ? "成功" : "失败"}
+                </span>
+                <span className="ml-auto text-[10px] text-paper-500">{r.source === "manual" ? "手动" : "定时"}</span>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-xl bg-paper-50 p-2">
+                  <div className="text-[10px] text-paper-500">npm 版本</div>
+                  <div className="mt-0.5 font-mono text-xs font-semibold text-paper-900">{r.npm_latest || "—"}</div>
+                </div>
+                <div className="rounded-xl bg-paper-50 p-2">
+                  <div className="text-[10px] text-paper-500">30 天下载</div>
+                  <div className="mt-0.5 text-xs font-semibold tabular-nums text-paper-900">{fmtNum(r.npm_downloads_month)}</div>
+                </div>
+                <div className="rounded-xl bg-paper-50 p-2">
+                  <div className="text-[10px] text-paper-500">耗时</div>
+                  <div className="mt-0.5 text-xs font-semibold tabular-nums text-paper-900">{r.elapsed_ms} ms</div>
+                </div>
+              </div>
+              <div className="mt-2 grid grid-cols-4 gap-1 rounded-xl border border-paper-100 px-2 py-1.5 text-center text-[10px] text-paper-600">
+                <div>同步 <b className="ml-0.5 tabular-nums text-paper-900">{r.listed_count}</b></div>
+                <div>落后 <b className="ml-0.5 tabular-nums text-paper-900">{r.outdated_count}</b></div>
+                <div>未收录 <b className="ml-0.5 tabular-nums text-paper-900">{r.absent_count}</b></div>
+                <div className={r.unreachable_count ? "font-semibold text-rose-600" : ""}>
+                  不可达 <b className="ml-0.5 tabular-nums">{r.unreachable_count}</b>
+                </div>
+              </div>
+              {r.error && <p className="mt-2 break-all text-[11px] text-rose-600">{r.error}</p>}
+            </div>
+          ))}
+          {rounds.length === 0 && <Empty text="暂无巡检记录" hint="每小时自动执行，也可点击右上角「立即刷新」" />}
+        </div>
+
+        <div className="mt-4 hidden overflow-x-auto md:block">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-paper-200 text-paper-500">
               <tr>
