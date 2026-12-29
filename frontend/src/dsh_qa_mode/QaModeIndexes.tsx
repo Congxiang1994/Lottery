@@ -1,7 +1,7 @@
 /**
  * dsh-qa-mode 插件索引源监控看板（公开）。
  *
- * 数据来自后端每小时一次的巡检缓存（npm 真源 + 17 个 DSH 插件索引源），
+ * 数据来自后端每小时一次的巡检缓存（npm 真源 + 12 个 DSH 插件索引源），
  * 页面本身不直连外网；「立即刷新」走带冷却的后端接口。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -128,7 +128,7 @@ export default function QaModeIndexes() {
     <div className="pt-8">
       <PageHeader
         title="dsh-qa-mode 索引源监控"
-        subtitle="每小时自动巡检 npm 真源与 17 个 DSH 插件索引源，展示收录版本、下载量与滞后情况"
+        subtitle="每小时自动巡检 npm 真源与 12 个 DSH 插件索引源，展示收录版本、下载量与滞后情况"
         icon={PackageSearch}
         iconClass="text-brand-gold"
         size="compact"

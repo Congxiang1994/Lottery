@@ -8,10 +8,10 @@
 |---|---|---|
 | npm 版本真源 | `https://registry.npmjs.org/dsh-qa-mode` | `dist-tags.latest`、`time[latest]`、版本总数 |
 | npm 下载真源 | `https://api.npmjs.org/downloads/point/last-{month,week}/dsh-qa-mode` | 近 30 天 / 近 7 天下载量与统计区间 |
-| 17 个索引源 | 见 `backend/app/dsh_qa_mode/config.py` 的 `SOURCES` | 与 `dsh-qa-mode/docs/index-sources.md` 及 `scripts/check-indexes.mjs` 对齐 |
+| 12 个索引源 | 见 `backend/app/dsh_qa_mode/config.py` 的 `SOURCES` | 基于 `dsh-qa-mode/docs/index-sources.md` 与 `scripts/check-indexes.mjs` 精选，保留上游编号 |
 
-- 索引源清单对齐 `2026-12-28` 上游全量核查（`docs/index-sources.md` 与 `scripts/check-indexes.mjs`）：覆盖「一次提交多处分发」的 6 个镜像、需主动登记的主流源、其它自动抓取与手工源；**6 个标记为 `optional`**（pyre-z、KUN-NNN、Sher-ryKarl、gougou1993、tacyzo、18620015382）。
-- `SOURCES` 的 `kind` / `optional` 与上游脚本逐项一致（`manual-review` / `topic-auto` / `manual-pr` / `mirror-0.2only` / `top120-auto` 等），并附 `note` 字段记录根因（待重建、待人工审核、0.2.x 版本过滤、前 120 截断、个人精选不对外收录等），由 `store.latest_sources()` 注入快照，无需改库表。
+- 索引源清单基于 `2026-12-28` 上游全量核查（`docs/index-sources.md` 与 `scripts/check-indexes.mjs`）精选：**仅监控 12 个会收录外部插件的源**（保留上游 id 1–11、13，不重编号），移除 KUN-NNN mirror（0.2.x 版本过滤）、Sher-ryKarl（前 120 截断）、gougou1993 / tacyzo / 18620015382（个人精选、不对外收录）。仅 pyre-z 为 `optional`。
+- `SOURCES` 的 `kind` / `optional` 沿用上游口径（`manual-review` / `topic-auto` / `manual-pr` 等），并附 `note` 字段记录根因，由 `store.latest_sources()` 注入快照，无需改库表；`store.cleanup()` 会定期清理已移除源的旧快照与条件请求缓存。
 - `crawler.find_entry()` 按 `name / alias / id / title / slug` 匹配 `dsh-qa-mode`、`*/dsh-qa-mode` 或 `dsh-qa-mode-congxiang1994`。
 - `crawler.pick_version()` 用 `version_key()` 取最高 SemVer（正式版高于同版本预发布），再回退 `install` 命令中的 `dsh-qa-mode@x.y.z` 与 `version` 字段，不受上游数组排序影响。
 - 单源状态：`listed`（与 npm latest 一致）/ `outdated`（版本落后或版本字段缺失）/ `absent`（未收录）/ `unreachable`（HTTP、超时或 JSON 解析失败）。

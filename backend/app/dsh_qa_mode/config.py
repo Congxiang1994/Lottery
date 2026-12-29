@@ -1,7 +1,9 @@
 """dsh-qa-mode 插件索引源巡检域配置。
 
-索引源清单与机制对齐 2026-12-28 版 ``dsh-qa-mode/docs/index-sources.md`` 与
-``dsh-qa-mode/scripts/check-indexes.mjs``（17 个活跃源，其中 6 个 optional）。
+索引源清单基于 2026-12-28 版 ``dsh-qa-mode/docs/index-sources.md`` 与
+``dsh-qa-mode/scripts/check-indexes.mjs`` 精选（12 个会收录外部插件的活跃源，
+移除 KUN-NNN / Sher-ryKarl / gougou1993 / tacyzo / 18620015382 这 5 个
+按设计过滤或个人精选源；保留原编号以免历史快照错位，其中 pyre-z 为 optional）。
 ``note`` 记录该源「未收录 / 版本滞后」的根因，随页面说明列展示。
 版本真源是 npm registry 的 ``dist-tags.latest``；下载量真源是 npm downloads API，
 各索引源自带的 ``downloads`` / ``downloads_30d`` / ``npmDownloads`` 也会一并展示。
@@ -36,7 +38,7 @@ CHECK_INTERVAL_SECONDS = max(60, int(os.environ.get("LOTTERY_DSH_QA_INTERVAL_SEC
 MANUAL_COOLDOWN_SECONDS = 60
 KEEP_ROUNDS = 100
 
-# (id, name, url, kind, optional, note) —— id/name/url/kind/optional 与 check-indexes.mjs 完全一致
+# (id, name, url, kind, optional, note) —— 保留上游编号，仅收录对外部插件开放的源
 SOURCES: tuple[tuple[int, str, str, str, bool, str], ...] = (
     (1, "cdn.dsh.so/market", "https://cdn.dsh.so/market/index.json", "auto", False,
      "2026-12-28 已改走官方 Submit 页重提 2.3.0（格式/安全 Pass），待复检重建；禁止直连 /api/submit"),
@@ -60,16 +62,6 @@ SOURCES: tuple[tuple[int, str, str, str, bool, str], ...] = (
      "同步上游；jsDelivr 偶发连接重置，optional"),
     (11, "dsh-plugin-catalog (npm)", "https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json", "mirror", False,
      "上游发 npm 包时重建"),
-    (12, "KUN-NNN mirror", "https://kun-nnn.github.io/dsh-plugin-market-index/index.json", "mirror-0.2only", True,
-     "镜像自带 0.2.x DSH 版本过滤，把 >=0.3.0-rc.4 的插件整条剔除；已提 Issue #1，修复前 optional"),
     (13, "dpharness.com", "https://dpharness.com/market/index.json", "mirror", False,
      "同步上游，重建/跟随滞后，复核即可"),
-    (14, "Sher-ryKarl/dsh-market-index", "https://gcore.jsdelivr.net/gh/Sher-ryKarl/dsh-market-index@main/market-index.json", "top120-auto", True,
-     "按 npm 流行度只取前 120 名，按设计截断、无提交入口；optional"),
-    (15, "gougou1993", "https://gougou1993.github.io/gougou1993-dsh-plugin-index-repo/index.json", "manual", True,
-     "个人精选（8 条），不对外征集；optional"),
-    (16, "tacyzo/dsh-plugins", "https://raw.githubusercontent.com/tacyzo/dsh-plugins/main/index.json", "manual", True,
-     "自建索引示例，仅收录作者定制版本，不对外收录；optional"),
-    (17, "18620015382/dsh-plugin-index", "https://cdn.jsdelivr.net/gh/18620015382/dsh-plugin-index@main/index.json", "manual", True,
-     "作者个人实测精选，无投稿入口；optional"),
 )

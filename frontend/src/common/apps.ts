@@ -135,7 +135,7 @@ export const APPS: AppEntry[] = [
   {
     id: "dsh-qa-mode",
     title: "dsh-qa-mode 索引源监控",
-    desc: "每小时巡检 npm 真源与 17 个 DSH 插件索引源，展示 dsh-qa-mode 的收录版本、下载量与同步滞后情况。",
+    desc: "每小时巡检 npm 真源与 12 个 DSH 插件索引源，展示 dsh-qa-mode 的收录版本、下载量与同步滞后情况。",
     icon: PackageSearch,
     tags: ["索引源监控", "版本与下载量"],
     href: "/dsh-qa-mode",

@@ -23,7 +23,7 @@
 | 💰 **捡漏** `/deals` | 自动盯「什么值得买」标签流，按折扣深度筛数码垂类真漏 | [README_deals.md](./README_deals.md) |
 | 🛠 **实用小工具** `/tools` | 时间戳转换、JSON 源码与可折叠节点树、文本对比（行内细粒度双向推送）、Markdown 预览（含 \n 还原）、随手画板、链接转二维码 | 门户内直达 |
 | 🚀 **DeepSeek Harness 版本发布** `/dsh` | 每小时自动巡检官网与官方 Releases，展示最新版本、更新摘要与巡检记录 | [README_dsh.md](./README_dsh.md) |
-| 📦 **dsh-qa-mode 索引源监控** `/dsh-qa-mode` | 每小时巡检 npm 真源与 17 个 DSH 插件索引源，展示收录版本、下载量与同步滞后 | [README_dsh_qa_mode.md](./README_dsh_qa_mode.md) |
+| 📦 **dsh-qa-mode 索引源监控** `/dsh-qa-mode` | 每小时巡检 npm 真源与 12 个 DSH 插件索引源，展示收录版本、下载量与同步滞后 | [README_dsh_qa_mode.md](./README_dsh_qa_mode.md) |
 | ⚡ **API 用量触发器** `/trigger` 🔒 | 到点自动点亮大模型 **5 小时用量窗口** | [README_trigger.md](./README_trigger.md) |
 | 🔍 **访问管理** `/access` 🔒 | 全站访问审计：明细、IP / 访客聚合、地区解析、图表与 CSV 导出 | [README_access.md](./README_access.md) |
 | 🩻 **检查结果** `/ct` 🔒 | 结构化检查记录与报告照片，按年份分组；影像链接支持点开跳转、复制与**扫码打开** | — |

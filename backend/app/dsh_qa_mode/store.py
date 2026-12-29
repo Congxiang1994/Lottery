@@ -233,6 +233,8 @@ def latest_sources(round_id: int | None = None) -> list[dict[str, Any]]:
 
 def cleanup() -> None:
     """保留最近 N 轮巡检及其快照，避免库无限增长。"""
+    active_ids = [s[0] for s in SOURCES]
+    active_urls = [s[2] for s in SOURCES]
     with get_conn(DB_PATH) as con:
         con.execute(
             "DELETE FROM qa_round WHERE id NOT IN "
@@ -241,4 +243,13 @@ def cleanup() -> None:
         )
         con.execute(
             "DELETE FROM qa_snapshot WHERE round_id NOT IN (SELECT id FROM qa_round)"
+        )
+        # 清理已移除索引源的历史快照与条件请求缓存
+        con.execute(
+            f"DELETE FROM qa_snapshot WHERE source_id NOT IN ({','.join('?' * len(active_ids))})",
+            active_ids,
+        )
+        con.execute(
+            f"DELETE FROM qa_http_cache WHERE url NOT IN ({','.join('?' * len(active_urls))})",
+            active_urls,
         )

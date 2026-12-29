@@ -556,12 +556,12 @@ def case_dsh_qa_mode_roundtrip() -> None:
     from app.main import app
 
     store.init()
-    # 上游 2026-12-28 全量核查后的清单口径（17 源 / 6 optional / 逐源根因）
-    assert len(SOURCES) == 17
-    assert {s[0] for s in SOURCES if s[4]} == {10, 12, 14, 15, 16, 17}
+    # 仅监控 12 个会收录外部插件的源；已移除 5 个按设计过滤/个人精选源
+    assert len(SOURCES) == 12
+    assert {s[0] for s in SOURCES} == {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13}
+    assert {s[0] for s in SOURCES if s[4]} == {10}
     assert SOURCES[3][3] == "manual-review" and SOURCES[4][3] == "topic-auto"
-    assert SOURCES[5][3] == "manual-pr" and SOURCES[11][3] == "mirror-0.2only"
-    assert SOURCES[13][3] == "top120-auto" and all(s[5] for s in SOURCES)
+    assert SOURCES[5][3] == "manual-pr" and all(s[5] for s in SOURCES)
     # 无序 versions[] 必须取最高 SemVer；feed 的 install 命令也要能提取版本
     entry = {"versions": [{"version": "2.1.0"}, {"version": "2.2.1"}]}
     assert crawler.version_of(entry) == "2.2.1"
