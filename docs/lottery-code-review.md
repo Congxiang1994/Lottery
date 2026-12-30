@@ -1,5 +1,6 @@
 > 本文是 [README_lottery.md](../README_lottery.md) 的代码审查报告（第 3 层文档）。
 > 审查日期 2026-11-19｜范围：`backend/app/lottery/` + `backend/app/common/` + `frontend/src/lottery/` + `backend/scripts/` + `deploy/`（约 1.4 万行）。
+> 状态：**历史审查记录**。严重与中等问题已于 commit `7168c1e` 全量修复；文中源码行号为当时快照，排查请以函数 / 符号名与现行代码为准。
 > **本文只列问题，不含代码改动。** 所有"已复现"条目均在本机 `backend/.venv`（Python 3.14.5）实测，或对线上 `doudoutech.cloud` 直接验证。
 
 # 彩票数据站 · 全量代码审查报告

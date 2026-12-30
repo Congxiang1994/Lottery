@@ -12,7 +12,7 @@
 | 后端 | `backend/app/babysong/`（`router.py` 列表 + `downloads.py` 下载队列） |
 | 数据 | `backend/app/babysong/data/catalog.json`（518 条元数据）+ `frontend/public/song-covers/`（518 张封面）+ `/data/song/{id}.mp4` |
 | 鉴权 | 列表公开；下载管理为全站操作密码（cookie `babysong_session`） |
-| 外部依赖 | yt-dlp（本地下载）、mihomo 代理、B 站 / YouTube（跳转播放） |
+| 外部依赖 | yt-dlp、ffprobe、deno（yt-dlp JS runtime）、mihomo 代理、B 站 / YouTube（跳转播放） |
 
 ## 要点
 

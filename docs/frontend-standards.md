@@ -29,7 +29,8 @@ export default function MyPage() {
 }
 ```
 
-- 首页级（门户 / 彩票 / 儿歌 / 汉字）：`pt-8`；其余页面同样 `pt-8`，管理台用 `compact` 档头部。
+- 页面容器常用 `pt-8`（彩票各页 / 汉字课 / 捡漏等）；门户 `pt-12 sm:pt-16`、儿歌首页 `pt-10`，
+  管理台通常用 `compact` 档头部。
 - 路由容器已有 `anim-page-in`（`App.tsx` 的 `key={pathname}`），**页面内不要再加整页入场动画**。
 
 ### PageHeader 三档（只准用这三档）
@@ -120,8 +121,9 @@ export default function MyAdmin() {
 
 - 面板里任何请求碰到 401 就调 `onUnauthorized()` → 退回密码门，**不要**把「会话过期」显示成红色错误条。
 - 标题旁挂 `<PrivateBadge />`（`PageHeader` 的 `badge` 属性）。
-- 5 个私有页（trigger / story-admin / babysong-admin / access / deals-admin）的密码门外观、
-  错误文案、loading 表现必须完全一致 —— 全部由 `AdminGate` 保证。
+- 9 个私有页（trigger / story-admin / babysong-admin / access / deals-admin /
+  ct / ct-admin / dsh-admin / workbuddy）的密码门外观、错误文案、loading 表现
+  必须完全一致 —— 全部由 `AdminGate` 保证；其中 `/ct` 使用独立分享口令，其余用全站操作密码。
 
 ---
 
@@ -218,7 +220,8 @@ env -u NODE_OPTIONS npm run build         # 必须成功
 | `handwritten-input` | 不许手写输入框类名，用 `INPUT` / `INPUT_SM` |
 
 - [ ] 没有裸 `fetch`、没有手写密码门、没有手写弹窗骨架、没有手写三态
-- [ ] 新路由是 `React.lazy`；已在 `Portal.APPS` / `App.tsx` / `Nav.useNavLinks` 三处注册
+- [ ] 新路由是 `React.lazy`（Portal 与 Deals 例外）；已在 `common/apps.ts` 的 `APPS` 与
+      `App.tsx` 的 `<Route>` 两处注册，`Nav` 从注册表自动推导
 - [ ] 新增语义色 / 半透明底色已在 `.site-night` 补映射
 - [ ] 私有页的 401 会退回密码门
 - [ ] 弹窗能 Esc 关、能点遮罩关、退场有动画、手机上不卡住滚动

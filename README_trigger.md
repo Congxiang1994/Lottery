@@ -20,7 +20,7 @@
 - **防双发**：两个 gunicorn worker 都跑扫描，用 SQLite **原子租约**（带过期）选本分钟派发者；持有者崩溃后租约自动过期，另一 worker 接管。旧 flock 选主方案已废。
 - **错过可补**：触发点过后 `GRACE_MINUTES`（默认 30，`LOTTERY_TRIGGER_GRACE_MINUTES` 可覆盖）分钟内自动补发，超出记 `missed`，页面显示「今日错过」并可手动补触发。
 - **看门狗**：`_supervisor` 每 20s 巡检循环任务，任务结束或心跳停滞 >180s 自动重启并计数；`/api/trigger/status` 暴露 `alive / last_tick / restarts` —— 静默停摆不再无感。
-- **SSRF 防护**：Base URL 必须 https 且为域名，拒绝纯 IP / 回环 / 私网 / 保留段；失败自动重试 2 次、间隔 1 分钟，历史保留 90 天。
+- **SSRF 防护**：Base URL 须为完整点分 host（允许 `http(s)://`，表单建议 https），拒绝回环 / 私网 / 链路本地 / 保留 / 组播地址；失败自动重试 2 次、间隔 1 分钟，历史保留 90 天。
 
 ## 接口速查
 

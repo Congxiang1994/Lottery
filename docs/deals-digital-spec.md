@@ -1,6 +1,9 @@
 # 捡漏 · 数码垂类筛选规格（v1，2026-11-06）
 
 > 状态：**已实施**。取代 2026-10-29 的「全品类 + 折扣优先」判据。
+> 注意：§3.0/§3.1/§5/§6 中提到的 `legacy` 模式与一键回滚开关**已于后续清理中删除**
+> （`config.py` 注释指向 commit `00402c5` 之前），当前只有数码垂类一套判据；
+> 实现落点以 `backend/app/smzdm/` 现行代码为准。
 > 背景与实测数据见 [deals-sourcing-research.md](./deals-sourcing-research.md) 与本文件 §1。
 > 面向实现的取舍见 §6「为什么这么做」。
 
@@ -36,7 +39,7 @@
 
 **只有品类白名单是配置项**（管理页点选 chip，存 `settings.cate_allow`）。
 
-信号词表、品牌白名单、权重、判据模式**全部硬编码在 `backend/app/smzdm/config.py`
+信号词表、品牌白名单、权重**全部硬编码在 `backend/app/smzdm/config.py`
 的常量里**（2026-11-06 用户明确要求：不会有人改这些，设置页也不要暴露）。
 
 要调整就直接改常量再发版 —— **不要再往 `DEFAULT_SETTINGS` 里加回去**：
@@ -50,12 +53,11 @@
 | 品牌加成 | `BRAND_ALLOW` / `BRAND_WEIGHT` |
 | 信号权重 | `SIGNAL_T1_WEIGHT` / `SIGNAL_T2_WEIGHT` |
 | 价格档 | `PRICE_TIERS` / `PRICE_TIER_TOP` |
-| 整体回退旧判据 | `FILTER_MODE = "legacy"` |
 
-### 3.1 模式开关
+### 3.1 模式开关（已删除，历史记录）
 
-`filter_mode` = `digital`（默认）| `legacy`。
-`legacy` 完全退回 2026-10-29 的判定式，用于「看效果不满意」时一键回滚，不需要改代码。
+首版曾提供 `filter_mode = digital | legacy` 一键回滚；该开关已随旧判据代码一并删除，
+需要旧口径只能从 git 历史（`00402c5` 之前）找回。
 
 ### 3.2 品类
 
@@ -70,7 +72,7 @@
 | 非商品词 | 会员 / 年卡 / 月卡 / 兑换券 / 优惠券 / 代金券 / 流量 / 宽带 / 话费 / 课程 / 学习机 / 安装服务 / 延保 / 网盘 / 云盘 / SVIP / VIP |
 | 活动帖词 | 清单 / 汇总 / 合集 / 攻略 / 日历 / 预告 / 焕新季 / 购物节 / 至高 |
 | 价格无效 | 到手价解析为 0 或空（券帖、公告、纯文字帖）——实测 3 条 |
-| 品类黑名单 | 沿用 `cate_blacklist`（在 digital 模式下已是冗余，保留以兼容 legacy） |
+| 品类黑名单 | `cate_blacklist`（当前判据下为冗余兜底） |
 
 ### 3.4 入选信号（满足其一）
 
@@ -118,10 +120,10 @@ value = 价格档 × 信号权重 × 品牌系数
 |---|---|
 | `backend/app/smzdm/config.py` | 新词表、品牌表、价格档、权重、`DEFAULT_SETTINGS` 新键 |
 | `backend/app/smzdm/store.py` | `judge()` 分支到 `_judge_digital()`；新增列 `value_score` / `signal_tier` / `price_num`；`list_deals()` 换排序；`init()` 一次性迁移触发全库重算 |
-| `backend/app/smzdm/router.py` | `_validate_config` 接受新键；`stats()` 下发模式与词表供空态使用 |
+| `backend/app/smzdm/router.py` | `_validate_config` 接受新键；`stats()` 下发统计供空态使用 |
 | `frontend/src/deals/api.ts` | `Deal` 增三字段；`DealStats` 增模式字段 |
 | `frontend/src/deals/Deals.tsx` | 折扣 chip → 信号 chip；副标题/统计条/空态文案 |
-| `frontend/src/deals/DealsAdmin.tsx` | 筛选模式切换 + 词表编辑 |
+| `frontend/src/deals/DealsAdmin.tsx` | 设置页文案与规则说明（首版曾含模式切换，现已移除） |
 
 **列而不是每次查表**：`value_score` / `signal_tier` 落库，理由同 `cate_hit` —— 列表查询不重新解析配置与正则。代价是改配置必须走 `rejudge()` 重算，这与现有 `update_settings → rejudge` 链路一致。
 
@@ -134,7 +136,7 @@ value = 价格档 × 信号权重 × 品牌系数
 1. **为什么不砍抓取**：抓取节奏调到 10 分钟/轮是压延迟换来的（见 config.py 注释），砍来源会重新引入「发布→进库」的延迟问题；而判定层过滤成本几乎为零（0.83ms 级别）。
 2. **为什么信号词而不是分类标签**：站点已经在 `feed_tags` 里打了「绝对值/历史低价/手慢无」，这是编辑+值友双重筛选的结果，比我们自己用投票数猜更可信。
 3. **为什么价格档是分段而不是连续函数**：用户扫列表只需要知道「这是不是大件」，不需要精确到元；分段也便于在管理页解释「为什么这条排前面」。
-4. **为什么保留 legacy 模式**：这是「先看看效果」的需求，一键回滚的成本远低于重新发版。
+4. **首版为何保留 legacy 模式**：当时是「先看看效果」的过渡需求；后续确认数码垂类判据后已删除该开关，此处仅作决策留痕。
 
 ## 7. 已知残留（接受或后续处理）
 

@@ -11,30 +11,35 @@
 │  浏览器 / 用户 │ ───────────────────────────────────▶ │  Nginx :8081 (静态 SPA + 反代) │
 └──────────────┘                                       └──────────────┬───────────────┘
                                                                      │ /api  →  127.0.0.1:8000
-                                                       ┌─────────────┴──────────────┐
-                                                       │  FastAPI (gunicorn 2 worker) │
-                                                       │  ├─ lottery 域  (/api/v1)    │
-                                                       │  │    ├─ 算法引擎（89 算法）   │
-                                                       │  │    └─ 统计/玄学/数据服务    │
-                                                       │  ├─ hanzi 域   (/api/hanzi)  │
-                                                       │  ├─ babysong 域 (/api/babysong)│
-                                                       │  ├─ story 域  (/api/story)   │
-                                                       │  ├─ trigger 域 (/api/trigger)│
-                                                       │  ├─ deals 域  (/api/deals)   │
-                                                       │  ├─ stats 域  (/api/stats)   │
-                                                       │  ├─ access 中间件+域 (/api/access)│
-                                                       │  └─ SQLite: /data/lottery/   │
-                                                       └──────────────────────────────┘
-                                                       /hanzi/*.mp4   →  Nginx alias /data/hanzi/
-                                                       /song/*.mp4    →  Nginx alias /data/song/
-                                                       /song-covers/* →  Nginx 静态（儿歌封面）
+                                                        ┌─────────────┴───────────────────────────┐
+                                                        │  FastAPI (gunicorn 2 worker, 13 个功能域) │
+                                                        │  ├─ lottery 域     (/api/v1，89 算法/12 分类) │
+                                                        │  ├─ hanzi / pinzi  (/api/hanzi, /api/pinzi) │
+                                                        │  ├─ babysong       (/api/babysong)            │
+                                                        │  ├─ story          (/api/story，含对外 v1)   │
+                                                        │  ├─ smzdm          (/api/deals)              │
+                                                        │  ├─ trigger        (/api/trigger)            │
+                                                        │  ├─ stats          (/api/stats)              │
+                                                        │  ├─ access 中间件+域 (/api/access)            │
+                                                        │  ├─ ctshare        (/api/ct，照片鉴权中转)   │
+                                                        │  ├─ workbuddy      (/api/workbuddy)          │
+                                                        │  ├─ dsh            (/api/dsh)                │
+                                                        │  ├─ dsh_qa_mode    (/api/dsh-qa-mode)        │
+                                                        │  └─ SQLite + 密钥文件: /data/lottery/        │
+                                                        └───────────────────────────────────────────┘
+                                                        /hanzi/*       →  Nginx alias /data/hanzi/
+                                                        /pinzi/*       →  Nginx alias /data/pinzi/
+                                                        /song/*        →  Nginx alias /data/song/
+                                                        /song-covers/* →  dist 静态资源（儿歌封面）
 ```
 
 - **前端**：React 18 + Vite + TailwindCSS + Recharts。单 SPA，首屏是聚合门户，各功能一个路由模块（`src/<domain>/`）。
 - **后端**：FastAPI（纯 CPU 推理，numpy + scikit-learn，不依赖 torch/GPU）。按功能域拆包：
   `app/common/`（跨域共享）+ `app/<domain>/`（自包含）。
-- **数据**：开奖数据由爬虫落盘 JSON 缓存；各域持久化在 `/data/lottery/*.db`（独立于部署目录，重部署不丢）。
-- **大文件静态服务**：视频、封面一律交给 Nginx `alias` + Range，FastAPI 不经手字节流。
+- **数据**：开奖数据由爬虫落盘 JSON 缓存；各域持久化在 `/data/lottery/*.db`、
+  `/data/lottery/ct_photos/` 与签名密钥文件（独立于部署目录，重部署不丢）。
+- **大文件静态服务**：课程视频走 Nginx `alias` + Range，儿歌封面随 `frontend/dist` 静态服务；
+  唯一例外是 CT 报告照片（`/api/ct/photo/*`），因需鉴权由 FastAPI `FileResponse` 中转。
 - **域名访问**：国内云未备案域名 80/443 被拦截，用 **Cloudflare Tunnel** 穿透。
 
 ## 技术栈
@@ -44,9 +49,12 @@
 | 前端框架 | React 18.3.1 + React Router 6.26 + TypeScript 5.5 |
 | 前端构建 | Vite 5.4 + TailwindCSS 3.4 + Recharts 2.12（本地 Node 构建，服务器不装 Node） |
 | 后端 | Python 3.14.5 + FastAPI 0.141 + gunicorn 26（2 worker）+ uvicorn |
-| 算法/数据 | numpy 2.5 / scikit-learn 1.9 / scipy；SQLite（标准库 sqlite3，WAL） |
+| 算法/数据 | numpy 2.5 / scikit-learn 1.9（业务直接用 `math.erfc`，不依赖 scipy）；SQLite（标准库 sqlite3，WAL） |
 | 网关 | Nginx 1.24（:8081）+ cloudflared Tunnel |
 | 进程管理 | systemd（`lottery.service` + `lottery-algos.timer` + `babysong-bili.timer`） |
+
+> 表中为生产 / 本地实测版本；`backend/requirements.txt` 使用 `>=` 下限约束，不锁死补丁版本。
+> Cloudflare Tunnel 为服务器预先手工配置的外部基础设施，不属于 `deploy/install.sh` 的安装范围。
 
 ---
 
@@ -63,14 +71,17 @@ backend/app/
 │   └── password.py          #   密码哈希存储（scrypt，兼容历史 SHA-256）
 ├── <domain>/                # 功能域（自包含，域间不互相 import 业务代码）
 │   ├── __init__.py          #   域说明（边界、挂载点）
-│   ├── config.py            #   域内常量：库路径、TTL、字段上限、阈值、词表
+│   ├── config.py            #   域内常量（按需建）：库路径、TTL、字段上限、阈值、词表
 │   ├── router.py            #   只有 HTTP 边界：参数校验 + 调 service + 返回
 │   ├── store.py             #   SQLite 读写（可选；无持久化的域不要建文件）
 │   ├── scheduler.py         #   后台循环（可选；必须多 worker 安全）
 │   └── services/            #   纯业务逻辑（可选；lottery 用）
 ├── lottery/  hanzi/  pinzi/  babysong/  story/  trigger/  smzdm/  stats/  access/
-└── scripts/                 # 爬取 / 定时跑批脚本（不进 FastAPI 进程）
+├── ctshare/  workbuddy/  dsh/  dsh_qa_mode/
 ```
+
+`backend/scripts/` 存放爬取 / 定时跑批 / 自检脚本（不进 FastAPI 进程）。
+`audit_style.py` 只强制每个域有 `router.py`，`config.py` / `store.py` / `scheduler.py` 按域实际需要创建。
 
 ### 三条硬性分层规则
 
@@ -144,28 +155,33 @@ def admin_logout(response: Response):
 
 - 所有私有域**共用同一把操作密码、同一把签名密钥**（`<DB_DIR>/trigger_session_secret`），
   但 **cookie 名各自独立** —— 单独退出某个功能不影响其它功能。
+  例外：`/ct` 分享页使用独立分享口令（哈希存 `ctshare.db`），`/ct-admin` 才用全站操作密码。
 - 密码校验自带防爆破：连续失败 5 次后按 30s→60s→120s→300s→900s 递增锁定，期间返回 429。
-- 密钥永不进源码：`app.common.password`（scrypt）存库，首次由 `LOTTERY_RUN_PASSWORD` 环境变量引导。
+- **操作密码**永不进源码：`app.common.password`（scrypt）存库，首次由 `LOTTERY_RUN_PASSWORD` 环境变量引导；
+  签名密钥则是随机生成落盘的 `<DB_DIR>/trigger_session_secret`。
 
 ### 一致性自检（重构后必跑）
 
 ```bash
-cd backend && .venv/bin/python scripts/audit_style.py     # 架构/风格审计，0 问题才通过
-cd backend && .venv/bin/python scripts/selftest.py        # 关键回归（不依赖网络/pytest）
+cd backend && .venv/bin/python scripts/audit_style.py     # 架构/风格审计（重构后手动执行，修复后再提交）
+cd backend && .venv/bin/python scripts/selftest.py        # 17 项关键回归（不依赖网络/pytest，publish.sh 门禁）
 ```
 
-`audit_style.py` 用 AST 检查五条硬性条款，失败非 0 退出：
+`audit_style.py` 用 AST 检查五条硬性条款，失败非 0 退出。它**不在** `publish.sh` 的自动门禁内，
+需开发时手动执行；当前 `workbuddy/router.py` 仍有 17 处位置参数 `HTTPException` 待清理：
 
 | # | 规则 | 为什么 |
 |---|---|---|
 | 1 | import 时不许建目录/建表/连库 | 工具一 import 就写盘；测试无法隔离 |
+| 1a | `common/admin.py` 的签名密钥加载是已登记例外 | 模块 import 时会创建 `DB_DIR` 并写随机密钥文件；审计规则未覆盖间接调用 |
 | 2 | 域之间不许 import 对方 `router` | 会把 HTTP 层拖进存储层（`access` 曾直接依赖 `stats.router`） |
 | 3 | `HTTPException` 必须带 `status_code=` | 缺省 500，把业务校验错变成服务端故障 |
 | 4 | 运行时不许裸 `print` | 生产里只进 stdout，和 logging 的级别/结构化混在一起 |
 | 5 | 每个域必须有 `router.py` | 目录结构可预测 |
 
-`selftest.py` 覆盖：模块可导入 / 路由已注册 / 私有接口 401 / 密码门往返 /
-smzdm 单轮抓取 / 访问统计口径 / 密码失败锁定 / 库路径单一真源。
+`selftest.py` 共 17 项，覆盖：模块可导入 / 路由已注册 / 私有接口 401 / 密码门往返 /
+smzdm 单轮抓取 / 访问统计口径 / 密码失败锁定 / 库路径单一真源 /
+CT 分享与照片隔离（4 项）/ DSH 巡检与邮件（2 项）/ dsh-qa-mode 巡检与重试（2 项）/ 看门狗。
 其中「smzdm 单轮抓取」是 2026-11-06 那次 NameError 事故的回归守卫 ——
 **每个新增的后台任务都应该有一条「真的跑一轮」的用例**。
 
@@ -176,6 +192,7 @@ smzdm 单轮抓取 / 访问统计口径 / 密码失败锁定 / 库路径单一�
   绝不允许两个 worker 各跑一份导致重复执行。
 - 必须有**看门狗**（巡检循环任务存活 + 心跳时间戳）和**补发窗口**（错过的时间点可补），
   并把 `alive / last_tick / restarts` 暴露到状态接口 —— 静默停摆是最难查的故障。
+  现有 `dsh` 与 `dsh_qa_mode` 已实现看门狗；`trigger` 与 `smzdm` 为历史实现，待逐步补齐。
 
 ### API 约定
 
@@ -196,6 +213,7 @@ frontend/src/
 ├── App.tsx                  # 路由表（lazy）+ 主题/彩票上下文 + 页面入场
 ├── index.css               # 设计 token、交互基线、夜间映射、动画
 ├── common/                 # ★ 全站基础设施，新页面一律复用
+│   ├── apps.ts             #   APPS 产品注册表（全站唯一产品清单，导航从中推导）
 │   ├── http.ts             #   ApiError + request/createApi/query（唯一请求出口）
 │   ├── State.tsx           #   Loading / Empty / ErrorBlock / RouteFallback / errText
 │   ├── PageHeader.tsx      #   三档页面头部 + PrivateBadge
@@ -204,8 +222,9 @@ frontend/src/
 │   ├── Modal.tsx           #   Portal + ExitPresence（出场动画）
 │   ├── useModalHistory.ts  #   浏览器返回键只关弹窗
 │   ├── useTheme.ts         #   亮/暗两档
+│   ├── ui.ts / Reveal.tsx / Footer.tsx / useEscapeClose.ts / qrUrl.ts / qrImage.ts
 │   └── visitor.ts / usePageTrack.ts / useVisitCount.ts   # 访问统计
-├── portal/                 # 聚合门户（APPS 数组即产品清单）
+├── portal/                 # 聚合门户（消费 common/apps.ts 的 APPS 注册表）
 └── <domain>/               # 功能域：页面 + api.ts + 组件内聚
 ```
 
@@ -274,10 +293,10 @@ frontend/src/
 
 - [ ] `frontend/src/<feature>/` 建页面 + `api.ts`（`createApi("/api/<feature>")`）
 - [ ] `App.tsx` 加 `<Route>`，**一律 `React.lazy`**（Portal 与 Deals 例外，见文件内注释）
-- [ ] `Portal.tsx` 的 `APPS` 追加一项（`status: "live"`；`private: true` 归入私有区）
-- [ ] `Nav.tsx` 的 `useNavLinks` 加 `startsWith("/<feature>")` → 独立产品只留「首页」入口
+- [ ] `frontend/src/common/apps.ts` 的 `APPS` 追加一项（`status: "live"`；`isPrivate: true` 归入私有区，
+      `tint` 选卡片配色）；`Nav.tsx` 从 `APPS` 自动推导导航，无需再改
 - [ ] 私有页用 `<AdminGate>`；标题用 `<PageHeader>` 并在 `access/config.py` 的
-      `PAGE_FEATURES` / `API_FEATURES` / `FEATURE_LABELS` / `PRIVATE_PREFIXES` 补映射
+      `PAGE_FEATURES` / `API_FEATURES` / `FEATURE_LABELS` / `PRIVATE_PREFIXES` / `SESSION_COOKIES` 补映射
 - [ ] 新增语义色 / 半透明底色要回 `index.css` 的 `.site-night` 段补暗色映射（白名单式）
 
 ### 3) 部署
@@ -294,10 +313,11 @@ frontend/src/
 
 ---
 
-## 本轮重构做了什么（2026-11-06，可按需回看）
+## 历史记录：2026-11-06 架构统一重构（可按需回看）
 
 > 目的：功能是逐个上线的，前后端都留下了大量「同一件事多种写法」。
 > 这轮不是加功能，是把**结构**统一，并留下能防止再次漂移的检查。
+> 下表与验收规模均为**当时快照**，当前目录和模块清单以上文为准。
 
 ### 后端
 
@@ -330,12 +350,12 @@ frontend/src/
 ```bash
 # 后端
 cd backend
-.venv/bin/python scripts/audit_style.py      # 0 问题
-.venv/bin/python scripts/selftest.py         # 8/8
+.venv/bin/python scripts/audit_style.py      # 当时 0 问题（当前见上文审计说明）
+.venv/bin/python scripts/selftest.py         # 当时 8/8（当前 17/17）
 # 前端
 cd frontend && env -u NODE_OPTIONS npx tsc --noEmit && env -u NODE_OPTIONS npm run build
 ```
 
-生产端到端：15 个页面逐页断言标题档位 / 私有页密码门 / 暗色切换 / JS 零报错；
-5 个私有域断言「错密码停留 + 正确密码进入 + 刷新保持 + 退出回门 + 外观一致」；
+生产端到端（2026-11-06 当时 15 个页面、5 个私有域）：逐页断言标题档位 / 私有页密码门 /
+暗色切换 / JS 零报错；私有域断言「错密码停留 + 正确密码进入 + 刷新保持 + 退出回门 + 外观一致」；
 弹窗断言两处遮罩色/模糊/层级/圆角逐项相同。

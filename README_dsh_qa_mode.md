@@ -32,5 +32,5 @@
 
 ## 深入阅读
 
-- `实现细节（完整版）` → [docs/modules/dsh_qa_mode.md](./docs/modules/dsh_qa_mode.md)：数据源、表结构、调度与自检
-- `架构规范` → [docs/architecture.md](./docs/architecture.md) · `前端规范` → [docs/frontend-standards.md](./docs/frontend-standards.md)
+- [实现细节（完整版）](./docs/modules/dsh_qa_mode.md) —— 数据源、表结构、调度与自检
+- [架构规范](./docs/architecture.md) · [前端规范](./docs/frontend-standards.md) · [部署运维](./docs/deployment.md)
