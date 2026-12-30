@@ -2,7 +2,7 @@
 
 本仓库是生产站点 `https://doudoutech.cloud/` 的代码源。除常规开发规范（见
 [docs/architecture.md](./docs/architecture.md)、[docs/frontend-standards.md](./docs/frontend-standards.md)）
-外，新增一条**强制规矩**：
+外，另有以下**强制规矩**：
 
 ## 新功能改完即自动发布
 
@@ -27,5 +27,28 @@
   `journalctl -u lottery -n 50` 与文件权限。
 - 数据库在 `/data/lottery`，不与代码同步；rsync 排除本地库、`.venv`、`node_modules`、`.workbuddy`。
 - 用户明确要求「只改本地 / 先别推」时以用户当次指令为准，不自动发布。
+
+## 开发完即提交代码 + 清理缓存垃圾
+
+每次开发（新功能、缺陷修复、文档或配置改动）完成后，**必须及时提交到代码仓，并清理开发过程产生的缓存垃圾**，
+不要积攒未提交改动，也不要把缓存垃圾留在工作区：
+
+1. **提交**：自检通过后执行 `./scripts/publish.sh "<type>(<scope>): 一句话说明"`
+   （`type` 用 `feat` / `fix` / `docs` / `chore` 等），由它完成 `git add -A` → `commit` → `push origin main`。
+   用户当次明确要求「只改本地 / 先别推」时，至少本地 `git commit`，不 push、不部署。
+2. **清理**：提交前必须清理缓存垃圾；`publish.sh` 会在门禁之后、提交之前自动调用
+   `./scripts/clean-cache.sh`。也可以单独运行：
+
+   ```bash
+   ./scripts/clean-cache.sh            # 立即清理
+   ./scripts/clean-cache.sh --dry-run  # 先看会删哪些条目，不删除
+   ```
+
+   清理范围（可再生的缓存 / 系统垃圾）：`__pycache__/`、`*.pyc` / `*.pyo`、`.pytest_cache/`、
+   `.mypy_cache/`、`.ruff_cache/`、`.DS_Store`、`*.tsbuildinfo`、`frontend/vite.config.ts.timestamp-*.mjs`。
+   **绝不清理**：`node_modules/`、`backend/.venv/`、`frontend/dist/`（部署产物）、
+   `backend/app/lottery/data/`（本地测试数据）、`backend/.geo/`（离线 IP 库）、`.workbuddy/`（会话/记忆元数据）。
+3. **验收**：提交后 `git status` 应干净（无未提交改动、无未被忽略的缓存垃圾）；
+   推送或部署失败时如实报告失败环节与原因，**不要**假装已完成。
 
 详细运维说明见 [docs/deployment.md](./docs/deployment.md)。

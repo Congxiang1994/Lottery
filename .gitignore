@@ -3,6 +3,13 @@ node_modules/
 backend/.venv/
 __pycache__/
 *.pyc
+*.pyo
+
+# 测试 / 类型检查 / 构建缓存
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.tsbuildinfo
 
 # 本地日志
 *.log

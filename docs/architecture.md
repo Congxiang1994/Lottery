@@ -284,7 +284,8 @@ frontend/src/
 
 **强制规矩：新功能改完即自动发布**（见仓库根 [AGENTS.md](../AGENTS.md)）。
 自检全过后执行 `./scripts/publish.sh "feat(<feature>): 一句话说明"`，
-自动完成提交推送 `origin/main` → 同步生产 → 重启 `lottery` → `/api/health` 验收。
+脚本会先清理开发缓存垃圾（`scripts/clean-cache.sh`），再自动完成提交推送 `origin/main` →
+同步生产 → 重启 `lottery` → `/api/health` 验收。开发完必须及时提交，不留缓存垃圾。
 详见 [deployment.md](./deployment.md)。
 
 > 设计约定：**单 SPA + 单 FastAPI 应用**即可承载多数模块；只有某模块需要独立进程/端口时，
